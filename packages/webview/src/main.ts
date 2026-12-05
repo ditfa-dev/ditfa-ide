@@ -223,14 +223,6 @@ let planOpen = true;
 let turnStartedAt = 0;
 let workingTimer = 0;
 let lastGate = "";
-/** The splash plays once when the panel opens on its setup screen, then hands over to onboarding. */
-const SPLASH_MS = 2100;
-let splashDone = false;
-window.setTimeout(() => {
-  splashDone = true;
-  lastGate = "";
-  renderGate();
-}, SPLASH_MS);
 /** Onboarding: the welcome page, or choosing an API key or a local model. */
 let onboardStep: "welcome" | "connect" = "welcome";
 let connectKind: "apiKey" | "local" = "apiKey";
@@ -542,22 +534,14 @@ function firstUserText(): string | null {
 function renderGate(): void {
   const host = document.getElementById("gate") as HTMLElement;
   const { connection, connectionError, install, needsSetup, ditfa } = state.header;
-  const key = `${connection}|${connectionError ?? ""}|${needsSetup}|${install?.stage ?? ""}|${ditfa.signInStep}|${ditfa.signedIn}|${ditfa.signInError ?? ""}|${setupForm ?? ""}|${pasteOpen}|${gateError ?? ""}|${onboardStep}|${connectKind}|${splashDone}|${setupOptions.length}`;
+  const key = `${connection}|${connectionError ?? ""}|${needsSetup}|${install?.stage ?? ""}|${ditfa.signInStep}|${ditfa.signedIn}|${ditfa.signInError ?? ""}|${setupForm ?? ""}|${pasteOpen}|${gateError ?? ""}|${onboardStep}|${connectKind}|${setupOptions.length}`;
 
-  const show = connection !== "ready" || needsSetup;
+  // While the engine starts, the chat stays on screen (send waits for it): no opening or "starting" screen.
+  const show = connection === "ready" ? needsSetup : connection !== "starting";
   host.hidden = !show;
   document.getElementById("footer")?.classList.toggle("gated", show);
   if (!show) {
     lastGate = "";
-    // Already set up: no splash, straight to the chat.
-    splashDone = true;
-    return;
-  }
-  if (!splashDone && install === null && connection !== "missingBinary" && connection !== "unavailable") {
-    if (lastGate !== "splash") {
-      lastGate = "splash";
-      host.innerHTML = splashScreen();
-    }
     return;
   }
 
@@ -580,9 +564,6 @@ function renderGate(): void {
 
   const lines = "";
   switch (connection) {
-    case "starting":
-      host.innerHTML = `${lines}<div class="gate-body">${markSvg("assemble", "gate-mark")}<p class="gate-note">Starting the engine…</p></div>`;
-      break;
     case "missingBinary":
       host.innerHTML = `${lines}<div class="gate-body">
         ${markSvg("assemble", "gate-mark")}
@@ -720,21 +701,6 @@ function submitGateField(field: string): void {
   pasteOpen = false;
   setupForm = popover?.kind === "models" ? popover.provider : null;
   rerenderForms();
-}
-
-/** The opening: the Ditfa mark assembles, the name writes itself, then onboarding takes over. */
-function splashScreen(): string {
-  const word = "Ditfa"
-    .split("")
-    .map((letter, index) => `<span style="--i:${index}">${letter}</span>`)
-    .join("");
-  return `<div class="splash" role="img" aria-label="Ditfa Code">
-    <div class="splash-glow" aria-hidden="true"></div>
-    ${markSvg("assemble", "splash-mark")}
-    <div class="splash-word" aria-hidden="true">${word}<span class="splash-code">Code</span></div>
-    <p class="splash-tag">Every model. One agent. Your code.</p>
-    <div class="splash-bar" aria-hidden="true"><span></span></div>
-  </div>`;
 }
 
 /** Onboarding, page one: what Ditfa Code is, and the one button most people need. */
