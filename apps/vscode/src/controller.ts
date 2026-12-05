@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as vscode from "vscode";
 
-import { contextWindowTokens, DITFA_MODELS_URL, fetchEditorModels, lowestPlan, type EditorModel, ditfaFreeSpeech, ditfaSpeech, openAiSpeech, planLabel, usageLeft, type LlmRequest, type LlmResult, type SpeechBackend, type VoiceConfig } from "@ditfa-ide/cloud";
+import { contextWindowTokens, DITFA_MODELS_URL, fetchEditorModels, lowestPlan, type EditorModel, ditfaSpeech, openAiSpeech, planLabel, usageLeft, type LlmRequest, type LlmResult, type SpeechBackend, type VoiceConfig } from "@ditfa-ide/cloud";
 import { AccountManager } from "@ditfa-ide/vscode/account/accountManager";
 import { DitfaAccount, DITFA_ENGINE_ENV, DITFA_TOOLS_ENV } from "@ditfa-ide/vscode/account/ditfaAccount";
 import { RoundTableService } from "@ditfa-ide/vscode/roundtable/roundTableService";
@@ -717,14 +717,18 @@ export class DitfaController implements vscode.Disposable {
     }
   }
 
-  async copyEntry(entryId: string): Promise<void> {
+  /** The text of a chat entry (a message, a plan, a command and its output), or null. */
+  entryText(entryId: string): string | null {
     const entry = this.session?.snapshot().entries.find((candidate) => candidate.id === entryId);
-    const text =
-      entry?.kind === "user" || entry?.kind === "assistant" || entry?.kind === "plan"
-        ? entry.text
-        : entry?.kind === "command"
-          ? `${entry.command}\n${entry.output}`
-          : null;
+    return entry?.kind === "user" || entry?.kind === "assistant" || entry?.kind === "plan"
+      ? entry.text
+      : entry?.kind === "command"
+        ? `${entry.command}\n${entry.output}`
+        : null;
+  }
+
+  async copyEntry(entryId: string): Promise<void> {
+    const text = this.entryText(entryId);
     if (text) {
       await vscode.env.clipboard.writeText(text);
     }
@@ -1921,12 +1925,15 @@ export class DitfaController implements vscode.Disposable {
 
   /**
    * What dictation runs on. `auto` prefers offline dictation on this computer (free, private) and falls back to
-   * the Ditfa plan or an OpenAI key; `ditfa` is Ditfa Speech (free and online, every plan, no download);
-   * `local` and `cloud` keep to one side.
+   * the Ditfa plan or an OpenAI key; `ditfa` is Ditfa Voice through the signed-in account (free, online, no
+   * download), with offline dictation when signed out; `local` and `cloud` keep to one side.
    */
   async dictationBackend(): Promise<SpeechBackend | null> {
     const engine = vscode.workspace.getConfiguration("ditfa").get<string>("voice.dictationEngine", "auto");
-    if (engine === "ditfa") return ditfaFreeSpeech();
+    if (engine === "ditfa") {
+      if (this.ditfaVoiceReady()) return ditfaSpeech(this.ditfa.cloud, Boolean(this.voiceConfig?.speech));
+      return this.localDictation.backend(() => this.dictationVocabulary());
+    }
     if (engine !== "cloud") {
       const local = this.localDictation.backend(() => this.dictationVocabulary());
       if (local || engine === "local") return local;
@@ -1943,17 +1950,20 @@ export class DitfaController implements vscode.Disposable {
     return [folder, file, language].filter(Boolean).join(", ");
   }
 
-  /** Dictation on Ditfa Speech from now on: chosen from the microphone's setup card. */
+  /** Dictation on Ditfa Voice from now on: chosen from the microphone's setup card. */
   async useFreeDictation(): Promise<void> {
     await vscode.workspace.getConfiguration("ditfa").update("voice.dictationEngine", "ditfa", vscode.ConfigurationTarget.Global);
   }
 
   private dictationLabel(): string | null {
     const engine = vscode.workspace.getConfiguration("ditfa").get<string>("voice.dictationEngine", "auto");
-    if (engine === "ditfa") return "Ditfa Speech";
+    if (engine === "ditfa") {
+      if (this.ditfaVoiceReady()) return "Ditfa Voice";
+      return this.localDictation.ready() ? "On this computer" : null;
+    }
     if (engine !== "cloud" && this.localDictation.ready()) return "On this computer";
     if (engine === "local") return null;
-    return this.ditfaVoiceReady() ? "Ditfa" : this.openAiKeyStored ? "OpenAI" : null;
+    return this.ditfaVoiceReady() ? "Ditfa Voice" : this.openAiKeyStored ? "OpenAI" : null;
   }
 
   private voiceAvailability(): VoiceAvailability {
@@ -1969,9 +1979,9 @@ export class DitfaController implements vscode.Disposable {
     if (this.ditfaVoiceReady()) {
       return withDictation({
         conversation: Boolean(config?.speech),
-        reason: config?.speech ? null : "Ditfa's voices are not available right now.",
+        reason: config?.speech ? null : "Ditfa Voice is not available right now.",
         upgradeUrl: null,
-        backend: "Ditfa",
+        backend: "Ditfa Voice",
       });
     }
     if (this.openAiKeyStored) {

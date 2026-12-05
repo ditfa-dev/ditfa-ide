@@ -57,12 +57,10 @@ export {
 export { readSse, streamChat, type LlmEndpoint, type LlmMessage, type LlmRequest, type LlmResult } from "./llm";
 export { DitfaCloud, type DitfaCloudOptions } from "./client";
 export {
-  DITFA_FREE_STT_URL,
   OPENAI_VOICES,
-  ditfaFreeSpeech,
   ditfaSpeech,
-  freeSttLanguage,
   openAiSpeech,
+  speakablePieces,
   splitWav,
   type SpeechBackend,
   type SpokenAudio,

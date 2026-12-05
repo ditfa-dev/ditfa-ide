@@ -13,7 +13,7 @@ const DIST = resolve(dirname(fileURLToPath(import.meta.url)), "../dist");
 const BUDGETS = {
   // +60 KB in 0.7.0 for the device bridge: `ws` (~48 KB) and the terminal tools.
   // +7 KB in 1.0.0: Fix with Ditfa reviews its change in the editor (Keep, Undo, Diff, checked result).
-  // +7 KB in 1.1.0: plan-aware Ditfa models, account connectors, skill management and Ditfa Speech.
+  // +7 KB in 1.1.0: plan-aware Ditfa models, account connectors, skill management and Ditfa Voice.
   "extension.js": 364_000,
   // +10 KB JS and +6 KB CSS for the round table's team run card, start sheet and code review findings.
   // +45 KB in 1.0.0 in both panels for 37 makers' marks (brandData.ts), +15 KB for the folding

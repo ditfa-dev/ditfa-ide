@@ -28,6 +28,18 @@ export interface RenderContext {
   editing?: string | null;
   /** What a finished turn's card says about itself. */
   turnCard?: (entry: TurnStatsEntry) => TurnCardInfo;
+  /** Read aloud: whether answers can be read (a voice is set up), and the one being read. */
+  readAloud?: { available: boolean; entryId: string | null; status: "loading" | "playing" | null };
+}
+
+/** The speaker under an answer: read it aloud, or stop reading it. */
+function readAloudButton(entryId: string, ctx: RenderContext): string {
+  const reading = ctx.readAloud;
+  if (!reading?.available) return "";
+  const status = reading.entryId === entryId ? reading.status : null;
+  const label = status === "loading" ? "Getting the voice ready… (click to stop)" : status === "playing" ? "Stop reading" : "Read aloud";
+  const icon = status === "playing" ? icons.stop : icons.speaker;
+  return `<button class="row-icon read-aloud${status ? ` ${status}` : ""}" type="button" data-read-entry="${escapeHtml(entryId)}" title="${label}" aria-label="${label}" aria-pressed="${status ? "true" : "false"}">${icon}</button>`;
 }
 
 export interface TurnCardInfo {
@@ -100,6 +112,7 @@ export function renderEntry(entry: ChatEntry, ctx: RenderContext): string | null
       const actions = done
         ? `<div class="row-actions assistant-actions">
             <button class="row-icon" type="button" data-copy-entry="${escapeHtml(entry.id)}" title="Copy" aria-label="Copy">${icons.copy}</button>
+            ${readAloudButton(entry.id, ctx)}
             ${entry.turnId && !ctx.turnActive ? `<button class="row-icon" type="button" data-retry="${escapeHtml(entry.turnId)}" title="Ask again" aria-label="Ask again">${icons.retry}</button>` : ""}
           </div>`
         : "";

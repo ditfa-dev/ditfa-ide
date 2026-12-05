@@ -394,6 +394,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       case "voiceAudio":
       case "voiceCaptureFailed":
       case "voicePlaybackEnded":
+      case "readAloud":
+      case "stopReadAloud":
         await this.voiceHandler?.(message);
         break;
 

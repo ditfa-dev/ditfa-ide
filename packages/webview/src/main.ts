@@ -320,8 +320,11 @@ function handleMessage(message: HostMessage): void {
     case "entryRemove":
       removeEntry(message.id);
       break;
-    case "header":
+    case "header": {
+      const couldRead = state.header.voice.conversation;
       state.header = message.header;
+      // A voice was set up or went away (signed in or out): show or hide the speaker under the answers.
+      if (couldRead !== state.header.voice.conversation) rerenderAnswers();
       renderHeader();
       renderGate();
       renderToolbar();
@@ -329,6 +332,7 @@ function handleMessage(message: HostMessage): void {
       renderBanner();
       renderEmpty();
       break;
+    }
     case "plan":
       announcePlan(state.plan, message.plan);
       state.plan = message.plan;
@@ -427,6 +431,32 @@ function handleMessage(message: HostMessage): void {
       break;
     case "voicePlaybackFile":
       void voiceIo.playFile(message.data);
+      break;
+    case "readAloudAudio": {
+      const run = reading;
+      if (!run || run.entryId !== message.entryId) break;
+      run.queued += 1;
+      if (run.status !== "playing") {
+        run.status = "playing";
+        rerenderEntry(run.entryId);
+      }
+      const played = () => {
+        if (reading !== run) return;
+        run.queued -= 1;
+        finishReading(run);
+      };
+      void voiceIo.playFile(message.data, played).then((queued) => {
+        if (!queued) played();
+      });
+      break;
+    }
+    case "readAloudEnd":
+    case "readAloudFailed":
+      // On a failure the pieces already queued still play; the host has said what went wrong.
+      if (reading?.entryId === message.entryId) {
+        reading.sent = true;
+        finishReading(reading);
+      }
       break;
     case "voicePlaybackStop":
       voiceIo.stopPlayback();
@@ -817,7 +847,44 @@ function renderContext(): RenderContext {
     turnActive: state.turnActive,
     editing,
     turnCard,
+    readAloud: {
+      available: state.header.voice.conversation,
+      entryId: reading?.entryId ?? null,
+      status: reading?.status ?? null,
+    },
   };
+}
+
+/** Read aloud: the answer being read, how many of its pieces are queued to play, and whether all were sent. */
+let reading: { entryId: string; status: "loading" | "playing"; queued: number; sent: boolean } | null = null;
+
+function startReading(entryId: string): void {
+  stopReading();
+  // Inside the click, so the panel may play audio.
+  voiceIo.unlock();
+  reading = { entryId, status: "loading", queued: 0, sent: false };
+  rerenderEntry(entryId);
+  vscode.postMessage({ type: "readAloud", entryId });
+}
+
+function stopReading(): void {
+  const run = reading;
+  if (!run) return;
+  reading = null;
+  voiceIo.stopPlayback();
+  vscode.postMessage({ type: "stopReadAloud" });
+  rerenderEntry(run.entryId);
+}
+
+function finishReading(run: NonNullable<typeof reading>): void {
+  if (reading !== run || !run.sent || run.queued > 0) return;
+  reading = null;
+  rerenderEntry(run.entryId);
+}
+
+/** Every finished answer again, for its row of buttons. */
+function rerenderAnswers(): void {
+  for (const entry of state.entries) if (entry.kind === "assistant") rerenderEntry(entry.id);
 }
 
 /** The model and provider a turn ran on, for its price. */
@@ -2095,7 +2162,7 @@ function onClick(event: MouseEvent): void {
     dictationSetupOpen = true;
     vscode.postMessage({ type: "setupLocalDictation", model });
   } else if (hit("[data-dictation-free]")) {
-    // Ditfa Speech: nothing to download, so dictation starts as soon as the host says it is on.
+    // Ditfa Voice: nothing to download, so dictation starts as soon as the host says it is on.
     dictationSetupOpen = true;
     dictationFreePending = true;
     vscode.postMessage({ type: "useFreeDictation" });
@@ -2658,7 +2725,7 @@ function renderVoice(): void {
 
 /** The offline dictation setup card is open above the composer. */
 let dictationSetupOpen = false;
-/** Ditfa Speech was picked in the card; dictation starts once the host has switched to it. */
+/** Ditfa Voice was picked in the card; dictation starts once the host has switched to it. */
 let dictationFreePending = false;
 
 /**
@@ -2723,10 +2790,12 @@ function dictationSetupCard(): string {
   const local = state.header.voice.local;
   const close = `<button class="tool icon-only dict-close" type="button" data-dictation-close aria-label="Close">${icons.close}</button>`;
   const head = `<div class="dict-head"><span class="dict-icon">${icons.mic}</span><span class="dict-title"><strong>Dictation</strong>
-    <small>Free on every plan. Use Ditfa Speech right away, or download a model to dictate offline and privately.</small></span>${close}</div>`;
-  const free = `<button class="dict-option free" type="button" data-dictation-free${dictationFreePending ? ' aria-busy="true"' : ""}>
-      <span class="dict-option-title">Ditfa Speech<span class="dict-badge">Free</span></span>
-      <small>Ditfa's own model, online. Nothing to download; English and Persian.</small><span class="dict-size">Online</span></button>`;
+    <small>Free on every plan. Use Ditfa Voice right away, or download a model to dictate offline and privately.</small></span>${close}</div>`;
+  // Ditfa Voice runs through the account, so signed out the same choice signs in first.
+  const signedIn = state.header.ditfa.signedIn;
+  const free = `<button class="dict-option free" type="button" ${signedIn ? "data-dictation-free" : "data-sign-in"}${dictationFreePending ? ' aria-busy="true"' : ""}>
+      <span class="dict-option-title">Ditfa Voice<span class="dict-badge">Free</span></span>
+      <small>${signedIn ? "Ditfa's own model, online, in many languages. Nothing to download." : "Sign in to your Ditfa account to use Ditfa's own model, free and online."}</small><span class="dict-size">${signedIn ? "Online" : "Sign in"}</span></button>`;
   const recorder = local.recorderProblem
     ? `<p class="dict-note warn">${icons.warn}<span>Microphone: ${escapeHtml(local.recorderProblem)}${local.canInstall ? " Setup installs sox to record instead." : ""}</span></p>`
     : "";
@@ -2840,6 +2909,8 @@ function renderVoiceScreen(): void {
 }
 
 function startVoice(mode: "dictation" | "conversation"): void {
+  // Voice mode and dictation use the same speaker and microphone: reading an answer stops first.
+  stopReading();
   const available = mode === "dictation" ? state.header.voice.dictation : state.header.voice.conversation;
   if (!available) {
     if (mode === "conversation") {
@@ -2942,6 +3013,10 @@ function onAccountOrQueueClick(hit: (selector: string) => HTMLElement | null): b
     vscode.postMessage({ type: "queueResume" });
   } else if (hit("[data-queue-clear]")) {
     vscode.postMessage({ type: "queueClear" });
+  } else if (hit("[data-read-entry]")) {
+    const entryId = hit("[data-read-entry]")?.dataset.readEntry ?? "";
+    if (reading?.entryId === entryId) stopReading();
+    else if (entryId) startReading(entryId);
   } else if (hit("[data-copy-entry]")) {
     const button = hit("[data-copy-entry]") as HTMLElement;
     vscode.postMessage({ type: "copyEntry", entryId: button.dataset.copyEntry ?? "" });

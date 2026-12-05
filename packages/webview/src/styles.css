@@ -1527,6 +1527,24 @@ button.primary.large {
 .row-icon.copied {
   color: var(--add);
 }
+/* Read aloud: the row stays in sight while an answer is read; a soft pulse while the voice gets ready. */
+.row-actions:has(.read-aloud[aria-pressed="true"]) {
+  opacity: 1;
+}
+.row-icon.read-aloud.loading,
+.row-icon.read-aloud.playing {
+  color: var(--ditfa-blue);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .row-icon.read-aloud.loading .icon {
+    animation: read-aloud-wait 1.1s ease-in-out infinite;
+  }
+}
+@keyframes read-aloud-wait {
+  50% {
+    opacity: 0.35;
+  }
+}
 
 /* Editing a sent message in place. */
 .bubble.editing {
@@ -2349,7 +2367,7 @@ button.primary.large {
 .dict-option.recommended {
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);
 }
-/* Ditfa Speech: the no-download choice, across the whole card. */
+/* Ditfa Voice: the no-download choice, across the whole card. */
 .dict-option.free {
   grid-column: 1 / -1;
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);

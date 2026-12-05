@@ -14,7 +14,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - **Your Ditfa account's connectors.** GitHub, Notion and the other apps you connected on the web show here with their status, and the agent can use them too. **Open Plugins** adds more.
   - **Popular servers in one click.** Context7, Playwright, DeepWiki, Memory and Fetch fill the form for you. **Edit** changes a server's command or URL and keeps its environment and headers.
   - **Skills you can manage.** Turn any skill on or off, built-in ones included. Open one to edit it, delete your own (they go to the trash), or name a new one and start from a template.
-- **Ditfa Speech: free dictation on every plan.** The microphone's setup card now offers Ditfa Speech next to the two offline models. It is Ditfa's own speech-to-text model, online and in English and Persian, with nothing to download and no sign-in. Choose what dictation runs on in Settings → Voice → Dictation.
+- **Ditfa Voice on every plan, Free included.** Signed in to Ditfa, dictation and voice mode run on Ditfa's own speech models, free and online, in many languages, with nothing to download. The microphone's setup card offers Ditfa Voice next to the two offline models; signed out, dictation stays offline on this computer. Choose what dictation runs on in Settings → Voice → Dictation. Needs the matching Ditfa server update.
+- **Read aloud.** A speaker button under each answer reads it with Ditfa Voice, without the code blocks. Click it again, or start another answer, to stop.
 
 ### Fixed
 

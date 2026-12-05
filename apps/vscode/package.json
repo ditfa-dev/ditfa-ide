@@ -784,7 +784,7 @@
           "enumDescriptions": [
             "Offline on this computer when it is set up, otherwise your Ditfa plan or OpenAI key",
             "Only offline on this computer (whisper.cpp): free, private, no internet",
-            "Ditfa Speech: Ditfa's own model, free on every plan, online, nothing to download (English and Persian)",
+            "Ditfa Voice: Ditfa's own model through your Ditfa account, free on every plan, online, nothing to download (offline on this computer when signed out)",
             "Only your Ditfa plan or OpenAI key"
           ],
           "default": "auto",
