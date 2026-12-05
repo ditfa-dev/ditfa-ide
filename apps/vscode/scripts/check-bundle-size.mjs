@@ -12,11 +12,14 @@ const DIST = resolve(dirname(fileURLToPath(import.meta.url)), "../dist");
 
 const BUDGETS = {
   // +60 KB in 0.7.0 for the device bridge: `ws` (~48 KB) and the terminal tools.
-  "extension.js": 345_000,
+  // +7 KB in 1.0.0: Fix with Ditfa reviews its change in the editor (Keep, Undo, Diff, checked result).
+  "extension.js": 352_000,
   // +10 KB JS and +6 KB CSS for the round table's team run card, start sheet and code review findings.
-  "webview.js": 120_000,
-  "webview.css": 60_000,
-  "settings.js": 70_000,
+  // +45 KB in 1.0.0 in both panels for 37 makers' marks (brandData.ts), +15 KB for the folding
+  // work rows, task list, turn card and cost estimate, +6 KB CSS for them.
+  "webview.js": 185_000,
+  "webview.css": 68_000,
+  "settings.js": 118_000,
   "settings.css": 28_000,
 };
 

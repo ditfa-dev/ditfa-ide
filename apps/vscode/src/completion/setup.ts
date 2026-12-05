@@ -37,9 +37,15 @@ export class CompletionSetup implements CompletionHost {
     });
   }
 
-  /** The chat's own provider and model, for quick fixes: they need a capable model more than a fast one. */
-  async chatTarget(): Promise<TargetResult> {
+  /** The model the chat uses now. */
+  chatModel(): string {
+    return this.deps.chatModel();
+  }
+
+  /** The chat's own provider and model, for features that call it directly (Fix with Ditfa, read aloud). */
+  async chatTarget(feature = "Fix with Ditfa"): Promise<TargetResult> {
     return resolveTarget({
+      feature,
       preferences: { provider: "", model: "" },
       chatProvider: this.deps.chatProvider(),
       chatModel: this.deps.chatModel(),

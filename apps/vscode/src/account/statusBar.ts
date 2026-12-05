@@ -47,7 +47,8 @@ export class DitfaStatusBar implements vscode.Disposable {
       return "$(loading~spin) Ditfa";
     }
 
-    const icon = model.turnActive ? "$(loading~spin)" : "$(sparkle)";
+    // The chat panel already shows the work turning; here a filled sparkle says "busy" without a second spinner.
+    const icon = model.turnActive ? "$(sparkle-filled)" : "$(sparkle)";
     const label = model.model ?? "Ditfa";
     const usage = model.account.usagePercent;
     // Only surface usage once it is high enough to matter.

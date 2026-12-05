@@ -40,6 +40,8 @@ export function aria(field: Field): string {
 }
 
 export interface RowOptions {
+  /** Markup before the label, such as a model's maker mark. */
+  lead?: string;
   /** Markup after the label, such as a status chip. */
   badge?: string;
   /** Markup under the description, already escaped. */
@@ -60,7 +62,7 @@ export function row(field: Field, control: string, options: RowOptions = {}): st
   const controls = control || field.busy ? `<div class="row-control">${field.busy ? SPINNER : ""}${control}</div>` : "";
   return (
     `<div class="${classes}"${field.busy ? ' aria-busy="true"' : ""}>` +
-    `<div class="row-text"><div class="row-label"><span id="${field.id}-label">${esc(field.label)}</span>${options.badge ?? ""}</div>` +
+    `<div class="row-text"><div class="row-label">${options.lead ?? ""}<span id="${field.id}-label">${esc(field.label)}</span>${options.badge ?? ""}</div>` +
     `${description}${options.extra ?? ""}${error}</div>${controls}</div>`
   );
 }

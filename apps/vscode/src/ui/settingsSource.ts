@@ -137,6 +137,10 @@ export class ControllerSettingsSource implements SettingsDataSource, vscode.Disp
         maxTokensPerTurn: settings.maxTokensPerTurn,
         attachActiveFile: settings.attachActiveFile,
         showReasoning: settings.showReasoning,
+        showStepTime: settings.activityMeta.time,
+        showStepTokens: settings.activityMeta.tokens,
+        showStepCost: settings.activityMeta.cost,
+        stepPrices: settings.activityMeta.prices,
         queueBehavior: settings.queueBehavior,
         notifyOnComplete: settings.notifyOnComplete,
         sound: settings.chime,
@@ -326,6 +330,18 @@ export class ControllerSettingsSource implements SettingsDataSource, vscode.Disp
         return;
       case "sound":
         await updateSetting("chime", value);
+        return;
+      case "showStepTime":
+        await updateSetting("activity.showTime", value);
+        return;
+      case "showStepTokens":
+        await updateSetting("activity.showTokens", value);
+        return;
+      case "showStepCost":
+        await updateSetting("activity.showCost", value);
+        return;
+      case "stepPrices":
+        await updateSetting("activity.prices", value);
         return;
       case "attachActiveFile":
         await updateSetting("autoContext.activeFile", value);

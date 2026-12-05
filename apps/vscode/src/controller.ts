@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as vscode from "vscode";
 
-import { contextWindowTokens, ditfaSpeech, openAiSpeech, planLabel, type SpeechBackend, type VoiceConfig } from "@ditfa-ide/cloud";
+import { contextWindowTokens, ditfaSpeech, openAiSpeech, planLabel, type LlmRequest, type LlmResult, type SpeechBackend, type VoiceConfig } from "@ditfa-ide/cloud";
 import { AccountManager } from "@ditfa-ide/vscode/account/accountManager";
 import { DitfaAccount, DITFA_TOOLS_ENV } from "@ditfa-ide/vscode/account/ditfaAccount";
 import { RoundTableService } from "@ditfa-ide/vscode/roundtable/roundTableService";
@@ -255,6 +255,9 @@ export class DitfaController implements vscode.Disposable {
         } else if (event.affectsConfiguration("ditfa")) {
           void this.refreshProviderReady();
           this.pushHeader();
+          if (event.affectsConfiguration("ditfa.activity")) {
+            this.patchEmitter.fire({ activityMeta: readSettings().activityMeta });
+          }
         }
       }),
       vscode.window.onDidChangeActiveTextEditor(() => this.editorEmitter.fire(this.activeEditor())),
@@ -336,6 +339,7 @@ export class DitfaController implements vscode.Disposable {
       turnActive: session?.turnActive ?? false,
       approvals: this.approvals?.pending ?? [],
       showReasoning: readSettings().showReasoning,
+      activityMeta: readSettings().activityMeta,
       queue: this.queue.view(),
       queuePaused: this.queue.isPaused,
     };
@@ -1214,6 +1218,16 @@ export class DitfaController implements vscode.Disposable {
       await this.ditfa.signOut();
       void vscode.window.showInformationMessage("Signed out of Ditfa.");
     }
+  }
+
+  /**
+   * The editor's own short model calls through the Ditfa account, for someone signed in with Ditfa as the provider:
+   * no API key, the plan's models, the account's usage. Null otherwise.
+   */
+  accountAssist(): { run(request: LlmRequest, signal: AbortSignal): Promise<LlmResult> } | null {
+    if (this.effectiveProviderId() !== "ditfa" || !this.ditfa.signedIn) return null;
+    const model = this.completion.chatModel();
+    return { run: (request, signal) => this.ditfa.cloud.assist(model, request, signal) };
   }
 
   /** The billing page with the next plan selected, or the plans page. */

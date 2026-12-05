@@ -11,7 +11,7 @@ import { ApprovalService } from "@ditfa-ide/vscode/approvals/approvalService";
 import { planRevert } from "@ditfa-ide/core/checkpoints/revert";
 import { AppServerClient } from "@ditfa-ide/vscode/client/appServerClient";
 import { buildUserInput } from "@ditfa-ide/core/session/promptContext";
-import { ThreadSession, type TurnOptions } from "@ditfa-ide/vscode/session/threadSession";
+import { TASK_LIST_INSTRUCTIONS, ThreadSession, type TurnOptions } from "@ditfa-ide/vscode/session/threadSession";
 import { TranscriptStore } from "@ditfa-ide/core/session/transcriptStore";
 import type { ChatEntry } from "@ditfa-ide/contract";
 import type { Logger } from "@ditfa-ide/vscode/util/logger";
@@ -238,6 +238,38 @@ wire_api = "responses"
 
     await session.rollbackTo(turnId);
     expect(entries().some((entry) => entry.kind === "fileChange")).toBe(false);
+  }, 30_000);
+
+  it("keeps a task list when the model sends one, and tells the model to", async () => {
+    script.push(
+      toolCall({
+        type: "function_call",
+        name: "update_plan",
+        call_id: "plan1",
+        arguments: JSON.stringify({
+          explanation: "Two steps",
+          plan: [
+            { step: "Read the file", status: "completed" },
+            { step: "Change it", status: "in_progress" },
+          ],
+        }),
+      }),
+    );
+    await run("plan it");
+
+    expect(session.snapshot().plan).toEqual([
+      { step: "Read the file", status: "completed" },
+      { step: "Change it", status: "in_progress" },
+    ]);
+    // The nudge that asks for a task list travels with every request of the thread.
+    expect(requests.at(-1)).toContain("update_plan");
+    expect(requests.at(-1)).toContain(TASK_LIST_INSTRUCTIONS.slice(0, 40));
+
+    // Each row records where the thread's spending stood, and the turn's footer what it used.
+    const stats = entries().filter((entry) => entry.kind === "turnStats").at(-1);
+    expect(stats).toMatchObject({ status: "completed" });
+    expect(stats?.kind === "turnStats" ? stats.spent?.[0] : 0).toBeGreaterThan(0);
+    expect(entries().find((entry) => entry.kind === "user" && entry.text === "plan it")?.spentAt).toBeDefined();
   }, 30_000);
 
   it("keeps commands in the transcript after a resume, which the server alone would lose", async () => {

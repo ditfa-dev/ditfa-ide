@@ -3,6 +3,34 @@
 All notable changes to the Ditfa Code extension are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+## [1.0.0] — 2026-12-05
+
+### Added
+
+- **Fix with Ditfa for every signed-in account.** With Ditfa as the provider, the in-place fix now goes through your Ditfa account instead of an API key: it uses a model your plan includes and counts against your plan's usage, on Free too. When the usage is spent, the message says so and links to the plans. Other providers still use their own key. Needs the matching Ditfa server update.
+- **A live task list.** For work with more than one step, the agent's tasks show under the conversation: a dashed ring for what waits, a turning ring for what runs now, a tick for what is done, with a count and a progress bar. Fold it to keep only the current task in view. The agent is now asked to keep this list for every multi-step request.
+- **Work folds into one line.** Each stretch of commands, edits, tool calls and thinking becomes a single line such as "Ran 2 commands, edited 5 files, created 2 files +340 −260". It stays open while it runs or when something failed, and folds when done. Open it to see each step, and open a step to see the command and its output, or the diff with Review and Undo.
+- **Makers' marks on models, in colour.** The model menu, the model button, the provider tabs, the round table's seats and Settings show the mark of the company behind each model, in its own colours on a small tile. Makers whose mark is one colour by design (OpenAI, Anthropic, xAI and others) get a tile in the opposite tone. Ditfa's own models show the Ditfa mark.
+- **Time, tokens and an estimated cost for each stretch of work.** The folded line of a stretch of work, and the end of each turn, can show how long it took, how many tokens it used and a rough cost from the model's public API price. Only the time is on at first; turn the others on in Settings → Agent → Work summary. The cost is an estimate, not a bill: a plan charges credits, a local model costs nothing, and Ditfa's own models have no public price, so none is shown. Set your own prices with `ditfa.activity.prices`.
+- **A new Marketplace page.** The README now opens with short recordings of the agent, chat and Fix with Ditfa, a quick start, and answers to common questions.
+- **A card where each turn ends.** It says whether the turn is done, stopped or stopped by an error, what it took and changed, and how many tasks are left, with **Continue** when there is more to do. A stopped or failed turn gets one too.
+
+### Changed
+
+- File rows say Created, Updated or Deleted instead of A, M, D, and line counts leave out an empty side ("+27", not "+27 -0").
+- A command shows a turning ring while it runs, and the full command line when opened.
+- A tool call with details opens on click instead of always showing them.
+- The task list moved from above the composer into the conversation.
+
+- The footer under a turn is now its end card; tokens there follow the Work summary settings.
+
+### Fixed
+
+- In a narrow panel the mode button no longer spills out of its pill; the permission label gives way below 400 px.
+- A switch that is on no longer shows blank in a theme without a button colour.
+
 ## [0.7.0] — 2026-11-05
 
 ### Added

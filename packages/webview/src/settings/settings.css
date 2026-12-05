@@ -23,6 +23,8 @@
   --option-fg: var(--vscode-inputOption-activeForeground, var(--fg));
   --option-border: var(--vscode-inputOption-activeBorder, var(--focus));
   --focus: var(--vscode-focusBorder);
+  /* The chosen option. Some themes leave inputOption.activeBorder nearly invisible, so the button colour leads. */
+  --choice: var(--vscode-button-background, var(--ditfa-blue));
   --link: var(--vscode-textLink-foreground);
   --input-bg: var(--vscode-input-background);
   --input-fg: var(--vscode-input-foreground, var(--fg));
@@ -478,11 +480,11 @@ kbd,
   transition: transform 0.15s;
 }
 .switch:checked {
-  border-color: var(--vscode-button-background);
-  background: var(--vscode-button-background);
+  border-color: var(--vscode-button-background, var(--ditfa-blue));
+  background: var(--vscode-button-background, var(--ditfa-blue));
 }
 .switch:checked::after {
-  background: var(--vscode-button-foreground);
+  background: var(--vscode-button-foreground, #fff);
   transform: translateX(14px);
 }
 .select,
@@ -599,17 +601,17 @@ kbd,
   border-radius: 50%;
   background: var(--input-bg);
 }
-.choice-card:hover,
-.choice-card:has(input:checked) {
+.choice-card:hover {
   border-color: var(--option-border);
 }
 .choice-card:has(input:checked) {
-  background: var(--option-bg);
+  border-color: var(--choice);
+  background: color-mix(in srgb, var(--choice) 12%, var(--bg));
 }
 .choice-card:has(input:checked)::before {
-  border-color: var(--option-border);
-  background: var(--option-border);
-  box-shadow: inset 0 0 0 2px var(--input-bg);
+  border-color: var(--choice);
+  background: var(--choice);
+  box-shadow: inset 0 0 0 2.5px var(--input-bg);
 }
 .choice-card:has(input:focus-visible) {
   outline: 1px solid var(--focus);
@@ -670,6 +672,61 @@ kbd,
 }
 .inline-form .input {
   flex: 1;
+}
+
+/* Your prices for the cost estimate: a short list, then a form that wraps in a narrow panel. */
+.price-list {
+  display: grid;
+  gap: 2px;
+  margin: 0 0 8px;
+  padding: 0;
+  max-width: 560px;
+  list-style: none;
+}
+.price-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 26px;
+  padding: 0 4px 0 8px;
+  border-radius: 6px;
+  background: var(--vscode-editorWidget-background, color-mix(in srgb, var(--fg, currentColor) 4%, transparent));
+}
+.price-model {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.price-figures {
+  flex: 1 1 auto;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.price-empty {
+  margin: 0 0 8px;
+}
+.price-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: 560px;
+}
+.price-amount {
+  display: grid;
+  gap: 3px;
+  flex: 1 1 72px;
+  min-width: 64px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.price-amount.price-name {
+  flex: 3 1 160px;
+}
+.price-amount .input {
+  width: 100%;
 }
 
 /* Chips and status lights */
@@ -1480,4 +1537,64 @@ body.vscode-high-contrast-light .moving-lines {
   flex-wrap: wrap;
   justify-content: center;
   gap: 8px;
+}
+
+/* Whose model a row is: the maker's mark. */
+.brand-mark {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.model-avatar.row-brand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-inline-end: 8px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--vscode-foreground) 9%, transparent);
+  font-size: 9.5px;
+  font-weight: 700;
+  vertical-align: middle;
+}
+
+/* A colour mark sits on white, like an app icon, so it reads the same in every theme. Makers
+   whose mark is one colour get a tile in the opposite tone, or their house colours. */
+.model-avatar.has-brand.is-color:not(.brand-ditfa),
+.provider-mark.is-color:not(.brand-ditfa) {
+  background: #fff;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08);
+}
+.model-avatar.has-brand.is-mono,
+.provider-mark.is-mono {
+  background: var(--vscode-foreground);
+  color: var(--vscode-editor-background);
+}
+.model-avatar.has-brand.brand-anthropic,
+.provider-mark.brand-anthropic {
+  background: #f1f0e8;
+  color: #181818;
+}
+.model-avatar.has-brand.brand-groq,
+.provider-mark.brand-groq {
+  background: #f55036;
+  color: #fff;
+}
+.model-avatar.has-brand.brand-ollama,
+.model-avatar.has-brand.brand-lmstudio,
+.provider-mark.brand-ollama,
+.provider-mark.brand-lmstudio {
+  background: #fff;
+  color: #111;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08);
+}
+.roster-avatar .brand-mark {
+  width: 12px;
+  height: 12px;
+}
+.roster-avatar:has(.brand-mark.color) {
+  background: #fff;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08);
 }

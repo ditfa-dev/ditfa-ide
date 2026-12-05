@@ -47,7 +47,7 @@ export function activate(context: vscode.ExtensionContext): void {
     post: (message) => view.postToView(message),
     insert: (text) => view.insertDictation(text),
     ask: (text) => controller.askAndWait(text),
-    speakerTarget: () => controller.completion.chatTarget(),
+    speakerTarget: () => controller.completion.chatTarget("Read aloud"),
   });
   view.setVoiceHandler((message) => voice.handle(message));
   context.subscriptions.push(voice);

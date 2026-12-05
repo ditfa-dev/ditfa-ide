@@ -63,6 +63,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         if (patch.tokenUsage !== undefined) {
           this.post({ type: "tokenUsage", usage: patch.tokenUsage });
         }
+        if (patch.activityMeta) {
+          this.post({ type: "activityMeta", meta: patch.activityMeta });
+        }
         if (patch.turnActive !== undefined) {
           this.post({ type: "turnActive", active: patch.turnActive });
         }

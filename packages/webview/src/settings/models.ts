@@ -8,6 +8,7 @@ import {
   type SettingsProvider,
   type SettingsSnapshot,
 } from "@ditfa-ide/contract/settings";
+import { modelBadge } from "@ditfa-ide/webview/brands";
 import { icons } from "@ditfa-ide/webview/icons";
 import { escapeHtml } from "@ditfa-ide/webview/markdown";
 import { button, chip, data, dot, row, select, type Choice, type Field } from "./controls";
@@ -219,7 +220,11 @@ function modelRow(ctx: ViewContext, model: SettingsModel, id: string): Row {
       : "";
   return {
     id,
-    html: row({ id, label: model.label }, control, { extra, className: model.locked ? "locked" : "" }),
+    html: row({ id, label: model.label }, control, {
+      extra,
+      lead: modelBadge(model.id, model.label, model.source === "subscription" ? "ditfa" : model.provider, "row-brand"),
+      className: model.locked ? "locked" : "",
+    }),
     search: [
       model.label,
       model.id,

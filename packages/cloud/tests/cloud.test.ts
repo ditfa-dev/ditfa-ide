@@ -125,3 +125,57 @@ describe("profile and models", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 });
+
+describe("assist: the editor's own model calls through the account", () => {
+  const sse = (text: string) =>
+    new Response(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: text } }] })}\n\ndata: [DONE]\n\n`, {
+      status: 200,
+      headers: { "content-type": "text/event-stream" },
+    });
+  const request = { messages: [{ role: "user" as const, content: "fix" }], maxTokens: 512 };
+
+  it("sends the session token to /api/ide/assist, with no API key", async () => {
+    const fetch = vi.fn(async () => sse("const a = 1;"));
+    const cloud = new DitfaCloud({ webUrl: "https://chat.example", fetch, getToken: async () => "session-token" });
+
+    const result = await cloud.assist("fast-1", request, new AbortController().signal);
+
+    expect(result.text).toBe("const a = 1;");
+    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit & { headers: Record<string, string> }];
+    expect(url).toBe("https://chat.example/api/ide/assist/chat/completions");
+    expect(init.headers.Authorization).toBe("Bearer session-token");
+    expect(JSON.parse(String(init.body))).toMatchObject({ model: "fast-1", stream: true });
+  });
+
+  it("says when the usage is spent or the plan has no model, for the upgrade message", async () => {
+    const answers = [
+      jsonResponse({ error: { message: "Usage limit reached.", code: "insufficient_quota" } }, 429),
+      jsonResponse({ error: { message: "No model.", code: "plan_required" } }, 403),
+    ];
+    const fetch = vi.fn(async () => answers.shift() as Response);
+    const cloud = new DitfaCloud({ fetch, getToken: async () => "t" });
+
+    await expect(cloud.assist("m", request, new AbortController().signal)).rejects.toMatchObject({
+      code: "insufficient_quota",
+    });
+    const refused = await cloud.assist("m", request, new AbortController().signal).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(DitfaApiError);
+    expect((refused as DitfaApiError).planRequired).toBe(true);
+  });
+
+  it("ends the session locally when the server no longer knows it", async () => {
+    const onSessionEnded = vi.fn();
+    const fetch = vi.fn(async () => jsonResponse({ success: false, message: "unauthorized" }, 401));
+    const cloud = new DitfaCloud({ fetch, getToken: async () => "old", onSessionEnded });
+
+    await expect(cloud.assist("m", request, new AbortController().signal)).rejects.toMatchObject({ status: 401 });
+    expect(onSessionEnded).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks for sign-in before any request when signed out", async () => {
+    const fetch = vi.fn();
+    const cloud = new DitfaCloud({ fetch, getToken: async () => null });
+    await expect(cloud.assist("m", request, new AbortController().signal)).rejects.toMatchObject({ code: "SIGNED_OUT" });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});

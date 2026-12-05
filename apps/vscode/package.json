@@ -2,7 +2,7 @@
   "name": "ditfa-code",
   "displayName": "Ditfa Code",
   "description": "The AI coding agent that shows its work. Tab autocomplete, any model, your own keys or a Ditfa plan, review and undo every change hunk by hunk, checkpoints without Git, and a sandbox the engine enforces.",
-  "version": "0.7.0",
+  "version": "1.0.0",
   "publisher": "ditfa",
   "license": "Apache-2.0",
   "icon": "media/icon.png",
@@ -214,6 +214,31 @@
         "category": "Ditfa"
       },
       {
+        "command": "ditfa.cancelQuickFix",
+        "title": "Cancel Fix with Ditfa",
+        "category": "Ditfa"
+      },
+      {
+        "command": "ditfa.quickFixKeep",
+        "title": "Keep Ditfa's Fix",
+        "category": "Ditfa"
+      },
+      {
+        "command": "ditfa.quickFixUndo",
+        "title": "Undo Ditfa's Fix",
+        "category": "Ditfa"
+      },
+      {
+        "command": "ditfa.quickFixDiff",
+        "title": "Show Ditfa's Fix as a Diff",
+        "category": "Ditfa"
+      },
+      {
+        "command": "ditfa.quickFixAskAgent",
+        "title": "Ask the Agent About What Is Left",
+        "category": "Ditfa"
+      },
+      {
         "command": "ditfa.pasteSignInCode",
         "title": "Paste Sign-in Code",
         "category": "Ditfa"
@@ -301,6 +326,26 @@
         {
           "command": "ditfa.openSettings",
           "when": "false"
+        },
+        {
+          "command": "ditfa.cancelQuickFix",
+          "when": "false"
+        },
+        {
+          "command": "ditfa.quickFixKeep",
+          "when": "false"
+        },
+        {
+          "command": "ditfa.quickFixUndo",
+          "when": "false"
+        },
+        {
+          "command": "ditfa.quickFixDiff",
+          "when": "false"
+        },
+        {
+          "command": "ditfa.quickFixAskAgent",
+          "when": "false"
         }
       ]
     },
@@ -321,6 +366,11 @@
         "key": "ctrl+alt+e",
         "mac": "cmd+alt+e",
         "when": "editorHasSelection"
+      },
+      {
+        "command": "ditfa.cancelQuickFix",
+        "key": "escape",
+        "when": "editorTextFocus && ditfa.quickFixRunning"
       }
     ],
     "configuration": {
@@ -497,6 +547,47 @@
           "default": true,
           "description": "Show the model's reasoning summary in the chat transcript."
         },
+        "ditfa.activity.showTime": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show how long each stretch of work and each turn took."
+        },
+        "ditfa.activity.showTokens": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show how many tokens each stretch of work and each turn used."
+        },
+        "ditfa.activity.showCost": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Show a rough cost for each stretch of work and each turn, worked out from the model's public API price. It is an estimate, not a bill."
+        },
+        "ditfa.activity.prices": {
+          "type": "object",
+          "default": {},
+          "markdownDescription": "Your own prices for the cost estimate, in USD per million tokens, by model id. They come before the built-in table. Example: `{ \"my-model\": { \"input\": 3, \"output\": 15, \"cachedInput\": 0.3 } }`.",
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "input",
+              "output"
+            ],
+            "properties": {
+              "input": {
+                "type": "number",
+                "minimum": 0
+              },
+              "output": {
+                "type": "number",
+                "minimum": 0
+              },
+              "cachedInput": {
+                "type": "number",
+                "minimum": 0
+              }
+            }
+          }
+        },
         "ditfa.autoContext.activeFile": {
           "type": "boolean",
           "default": true,
@@ -579,8 +670,8 @@
         },
         "ditfa.quickFix.preview": {
           "type": "boolean",
-          "default": true,
-          "markdownDescription": "Show **Fix with Ditfa** changes in the refactor preview before applying them.",
+          "default": false,
+          "markdownDescription": "Show **Fix with Ditfa** changes in the refactor preview before applying them. Off, the fix applies at once and the line above it offers Keep, Undo and Diff.",
           "scope": "window"
         },
         "ditfa.voice.language": {

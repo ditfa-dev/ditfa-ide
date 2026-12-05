@@ -12,5 +12,7 @@ tsconfig.json
 media/ditfa.png
 media/app-icon.png
 media/ditfa.svg
+# README recordings are loaded from GitHub, not shipped.
+media/readme/**
 !dist/**
 .gitignore

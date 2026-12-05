@@ -4,7 +4,7 @@ import type { DitfaController } from "@ditfa-ide/vscode/controller";
 import type { ContextAttachment } from "@ditfa-ide/contract";
 import type { ChatViewProvider } from "@ditfa-ide/vscode/ui/chatViewProvider";
 import type { Logger } from "@ditfa-ide/vscode/util/logger";
-import { problemInfo, runQuickFix } from "@ditfa-ide/vscode/ui/quickFix";
+import { QUICK_FIX_SCHEME, QuickFixReview, problemInfo, runQuickFix } from "@ditfa-ide/vscode/ui/quickFix";
 import { resolveWorkspaceRoot, updateSetting } from "@ditfa-ide/vscode/util/settings";
 
 export function registerCommands(
@@ -27,6 +27,13 @@ export function registerCommands(
       }),
     );
   };
+
+  const quickFixReview = new QuickFixReview((uri, found) => askAgentToFix(controller, view, uri, found));
+  context.subscriptions.push(
+    quickFixReview,
+    vscode.languages.registerCodeLensProvider({ pattern: "**" }, quickFixReview),
+    vscode.workspace.registerTextDocumentContentProvider(QUICK_FIX_SCHEME, quickFixReview),
+  );
 
   register("ditfa.openChat", () => {
     view.reveal();
@@ -154,12 +161,22 @@ export function registerCommands(
     const document = await vscode.workspace.openTextDocument(uri);
     const problems = (diagnostics as vscode.Diagnostic[] | undefined) ?? vscode.languages.getDiagnostics(uri);
     await runQuickFix(document, problems, {
+      account: () => controller.accountAssist(),
       target: () => controller.completion.chatTarget(),
+      upgrade: () => controller.openUpgrade(),
       logger,
       askAgent: (target, found) => askAgentToFix(controller, view, target, found),
       setUp: () => controller.signIn(),
+      review: quickFixReview,
     });
   });
+
+  const asUri = (value: unknown) => (value instanceof vscode.Uri ? value : undefined);
+  register("ditfa.cancelQuickFix", (resource) => quickFixReview.cancel(asUri(resource)));
+  register("ditfa.quickFixKeep", (resource) => quickFixReview.settle(asUri(resource)));
+  register("ditfa.quickFixUndo", (resource) => quickFixReview.undo(asUri(resource)));
+  register("ditfa.quickFixDiff", (resource) => quickFixReview.diff(asUri(resource)));
+  register("ditfa.quickFixAskAgent", (resource) => quickFixReview.handOff(asUri(resource)));
 
   // The agent path: the problems with everything the editor knows about them, and the code around them.
   register("ditfa.fixProblems", async (resource, _range, diagnostics) => {

@@ -490,10 +490,9 @@ button.tool-head:hover {
   background: var(--hover);
 }
 .file-kind {
-  font-family: var(--mono);
-  font-size: 11px;
-  width: 12px;
+  flex: none;
   color: var(--muted);
+  font-size: 12px;
 }
 .kind-add {
   color: var(--add);
@@ -832,23 +831,23 @@ button.primary:hover {
   height: 15px;
   transform: rotate(-90deg);
 }
+/* A filled gauge, not an arc: an arc of the same size reads as a spinner, and this one never moves. */
 .ring circle {
   fill: none;
-  stroke-width: 2.4;
 }
 .ring-track {
   stroke: var(--border);
+  stroke-width: 1.2;
 }
 .ring-fill {
   stroke: var(--ditfa-blue);
-  stroke-linecap: round;
+  stroke-width: 6.4;
 }
 .ring-fill.high {
   stroke: var(--warn);
 }
 
-.changes,
-.plan {
+.changes {
   border: 1px solid var(--border);
   border-radius: 10px;
   margin-bottom: 6px;
@@ -869,73 +868,6 @@ button.primary:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.plan-head {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  width: 100%;
-  padding: 4px 8px;
-  text-align: start;
-  font-size: 12px;
-}
-.plan-current {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.plan-count {
-  color: var(--muted);
-  font-size: 11px;
-}
-.plan-list {
-  list-style: none;
-  margin: 0;
-  padding: 0 10px 6px;
-  max-height: 160px;
-  overflow-y: auto;
-  font-size: 12px;
-}
-.plan-step {
-  display: flex;
-  gap: 6px;
-  padding: 1px 0;
-  color: var(--muted);
-}
-.plan-marker {
-  flex: none;
-  width: 13px;
-  height: 13px;
-  margin-top: 3px;
-  border-radius: 50%;
-  border: 1px solid var(--border);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.plan-marker .icon {
-  width: 11px;
-  height: 11px;
-}
-.plan-completed .plan-marker {
-  border-color: var(--ditfa-blue);
-  color: var(--accent);
-}
-.plan-in_progress {
-  color: var(--fg);
-  font-weight: 600;
-}
-.plan-in_progress .plan-marker {
-  border-color: var(--ditfa-blue);
-  box-shadow: inset 0 0 0 2px var(--bg), inset 0 0 0 6px var(--ditfa-blue);
-}
-.plan-note {
-  padding: 0 10px 6px;
-  color: var(--muted);
-  font-size: 12px;
-}
-
 /* Popover menus */
 /* Menus open from the composer. Never taller than the room above it (--footer-h is the footer's height). */
 .popover {
@@ -2856,6 +2788,7 @@ button svg {
   pointer-events: none;
 }
 .transcript,
+.tasks,
 .working,
 .approvals,
 .footer > :not(.popover) {
@@ -2867,12 +2800,26 @@ button svg {
   .mode-permission {
     display: none;
   }
+  /* The conversation's title needs the room more than the words "Sign in" do. */
+  .account-chip.signed-out > span {
+    display: none;
+  }
+  /* Which model answers matters more than the mode's word: the mode keeps its icon, the model keeps a short name. */
+  .tool.mode > span {
+    display: none;
+  }
   .tool.model .model-name {
     max-width: 96px;
   }
   .dict-options,
   .ob-tabs {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container panel (max-width: 319px) {
+  /* No room left for a readable name: the maker's mark alone (the name is in the tooltip), never a sliver. */
+  .tool.model .model-name {
+    display: none;
   }
 }
 @container panel (max-width: 259px) {
@@ -2889,9 +2836,6 @@ button svg {
   .plan-badge,
   .tool.mode > span {
     display: none;
-  }
-  .tool.model .model-name {
-    max-width: 56px;
   }
   .attach-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -2961,4 +2905,473 @@ button svg {
   clip-path: inset(50%);
   white-space: nowrap;
   border: 0;
+}
+
+/*
+ * Work, folded. A stretch of commands, edits and tool calls is one quiet line that says what
+ * happened; opening it shows the rows, and each row opens to its own output or diff.
+ */
+.spinner {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .spinner {
+    animation: spin 0.9s linear infinite;
+  }
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.activity {
+  min-width: 0;
+}
+.activity-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  min-height: 26px;
+  margin-inline-start: -6px;
+  padding: 2px 6px;
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 12.5px;
+  text-align: start;
+}
+.activity-head:hover,
+.activity.open > .activity-top .activity-head {
+  color: var(--fg);
+}
+.activity-head:hover {
+  background: var(--hover);
+}
+.activity-head.live {
+  color: var(--fg);
+}
+.activity-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.activity-spin {
+  display: inline-flex;
+}
+.activity-flag {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  color: var(--danger);
+  font-size: 10.5px;
+}
+.activity-flag.wait {
+  background: color-mix(in srgb, var(--warn) 18%, transparent);
+  color: var(--warn);
+}
+.activity-head .caret {
+  opacity: 0.7;
+}
+.activity-body {
+  margin-top: 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+  overflow: hidden;
+}
+.activity-body > .entry {
+  contain-intrinsic-size: auto 30px;
+}
+.activity-body > .entry + .entry {
+  border-top: 1px solid var(--border);
+}
+.activity-body .tool-card {
+  border: 0;
+  border-radius: 0;
+}
+.activity-body .tool-head,
+.activity-body .tool-line,
+.activity-body .fold {
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 10px;
+  gap: 8px;
+  color: var(--fg);
+  font-size: 12.5px;
+}
+.activity-body .fold {
+  color: var(--muted);
+}
+.activity-body .tool-line {
+  color: var(--muted);
+}
+.activity-body .tool-head .caret,
+.activity-body .tool-line .caret {
+  color: var(--muted);
+  opacity: 0.7;
+}
+.activity-body .reasoning-body {
+  margin: 0 10px 8px 16px;
+}
+.activity-body .tool-card.bare .file-list {
+  border-top: 0;
+}
+.activity-body .file-row {
+  min-height: 30px;
+  padding: 4px 10px;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.activity-body .tool-title code {
+  font-family: var(--mono);
+  font-size: 12px;
+  background: none;
+  padding: 0;
+}
+.tool-command {
+  margin: 0;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--vscode-textCodeBlock-background, var(--surface));
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tool-command + .tool-output {
+  border-top-style: dashed;
+}
+.tool-icon .spinner {
+  width: 13px;
+  height: 13px;
+}
+
+/* The task list, under the conversation: what is done, what runs now, what waits. */
+.tasks {
+  margin-top: 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+  overflow: hidden;
+}
+.tasks-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 12px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: start;
+}
+.tasks-head:hover {
+  color: var(--fg);
+}
+.tasks-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tasks-head[aria-expanded="false"] .tasks-title {
+  color: var(--fg);
+}
+.tasks-count {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.tasks-bar {
+  flex: none;
+  width: 42px;
+  height: 3px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--fg) 14%, transparent);
+  overflow: hidden;
+}
+.tasks-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+  transition: width 0.25s ease;
+}
+.tasks-list {
+  list-style: none;
+  margin: 0;
+  padding: 2px 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.task {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.task-marker {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 1.5px;
+  border-radius: 50%;
+}
+.task-marker .icon,
+.task-marker .spinner {
+  width: 16px;
+  height: 16px;
+}
+.task-marker.wait {
+  opacity: 0.75;
+}
+.task-marker.done {
+  background: color-mix(in srgb, var(--fg) 55%, transparent);
+  color: var(--bg);
+}
+.task-marker.done .icon {
+  width: 11px;
+  height: 11px;
+  stroke-width: 2.2;
+}
+.task-in_progress {
+  color: var(--fg);
+  font-weight: 600;
+}
+.task-marker.now {
+  color: var(--accent);
+}
+/* While a tool's own spinner turns, the Working line keeps its words and time but stops moving. */
+.working.still .ditfa-sparkle,
+.working.still .ditfa-sparkle > svg {
+  animation: none;
+}
+.task-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tasks-note {
+  padding: 0 12px 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* Whose model it is: the maker's mark. */
+.brand-mark {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.model-avatar.has-brand {
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  color: var(--fg);
+}
+.model-avatar.brand-ditfa {
+  background: color-mix(in srgb, var(--ditfa-blue) 14%, transparent);
+}
+
+/* A colour mark sits on white, like an app icon, so it reads the same in every theme. Makers
+   whose mark is one colour get a tile in the opposite tone, or their house colours. */
+.model-avatar.has-brand.is-color:not(.brand-ditfa),
+.provider-mark.is-color:not(.brand-ditfa) {
+  background: #fff;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08);
+}
+.model-avatar.has-brand.is-mono,
+.provider-mark.is-mono {
+  background: var(--fg);
+  color: var(--bg);
+}
+.model-avatar.has-brand.brand-anthropic,
+.provider-mark.brand-anthropic {
+  background: #f1f0e8;
+  color: #181818;
+}
+.model-avatar.has-brand.brand-groq,
+.provider-mark.brand-groq {
+  background: #f55036;
+  color: #fff;
+}
+.model-avatar.has-brand.brand-ollama,
+.model-avatar.has-brand.brand-lmstudio,
+.provider-mark.brand-ollama,
+.provider-mark.brand-lmstudio {
+  background: #fff;
+  color: #111;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08);
+}
+.model-row.locked .model-avatar.has-brand {
+  opacity: 0.55;
+}
+.model-row.current .model-avatar.has-brand {
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent) 75%, transparent);
+}
+.model-avatar.tiny {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  font-size: 9px;
+}
+.model-avatar.tiny:not(.has-brand),
+.model-avatar.tiny.brand-ditfa {
+  background: none;
+  box-shadow: none;
+}
+.model-avatar.tiny .brand-mark {
+  width: 11px;
+  height: 11px;
+}
+.model-avatar.tiny.brand-ditfa .brand-mark {
+  width: 14px;
+  height: 14px;
+}
+.tool.model {
+  gap: 5px;
+}
+.provider-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  flex: none;
+}
+.provider-mark .brand-mark {
+  width: 11px;
+  height: 11px;
+}
+.provider-mark.brand-ditfa .brand-mark {
+  width: 14px;
+  height: 14px;
+}
+.upgrade-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.upgrade-pill .icon {
+  width: 11px;
+  height: 11px;
+}
+.activity-body .file-item + .file-item {
+  border-top: 1px solid var(--border);
+}
+.activity-body .hunk-list {
+  margin: 0 10px 8px;
+}
+/* In a narrow panel the model name gives way first; the mode button never spills out of its pill. */
+.tool.mode {
+  flex: none;
+}
+@container panel (max-width: 399px) {
+  .mode-permission {
+    display: none;
+  }
+}
+.rt-option-avatar:has(.brand-mark.color) {
+  background: #fff;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08);
+}
+
+/* Time, tokens and cost beside a stretch of work, as the settings ask. */
+.activity-meta {
+  /* Gives way before the summary does, but always keeps the time in view. */
+  flex: 0 4 auto;
+  /* Intrinsic keywords are not allowed inside min(); a percentage of the row is. */
+  min-width: min(4.5em, 30%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Where a turn ended: what it did, what it took, what is left, the next step. */
+.turn-end {
+  margin: 6px 0 2px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--fg) 10%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--fg) 3%, transparent);
+  font-size: 12px;
+}
+.turn-end:not(.latest) {
+  padding: 2px 0;
+  border: none;
+  background: none;
+}
+.turn-end-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.turn-end-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--ok, #3fb950);
+}
+.turn-end-icon svg {
+  width: 13px;
+  height: 13px;
+}
+.turn-end.interrupted .turn-end-icon {
+  color: var(--muted);
+}
+.turn-end.failed .turn-end-icon {
+  color: var(--vscode-errorForeground, #f14c4c);
+}
+.turn-end-title {
+  flex: none;
+  font-weight: 600;
+}
+.turn-end:not(.latest) .turn-end-title {
+  font-weight: 500;
+  color: var(--muted);
+}
+.turn-end-meta {
+  /* Wraps in a narrow panel instead of hiding the numbers. */
+  min-width: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.turn-end-meta::before {
+  content: "·";
+  margin-inline-end: 6px;
+}
+.turn-end-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 6px;
+  padding-inline-start: 19px;
+  color: var(--muted);
+}
+.turn-end-left {
+  color: var(--fg);
+}
+.turn-end-actions {
+  display: inline-flex;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+.turn-end .primary-ghost {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  color: var(--fg);
 }
