@@ -418,6 +418,24 @@ export function voiceGroups(ctx: ViewContext): Group[] {
           ],
           "select",
         ),
+        choiceRow(
+          ctx,
+          "voice.dictationEngine",
+          "voice-dictation-engine",
+          {
+            label: "Dictation",
+            description:
+              "What turns your speech into text. Ditfa Speech is free on every plan, online, in English and Persian. Offline runs on this computer once a model is set up from the microphone button.",
+            keywords: "dictation speech to text stt engine whisper offline free ditfa speech",
+          },
+          [
+            { value: "auto", label: "Automatic" },
+            { value: "ditfa", label: "Ditfa Speech (free)" },
+            { value: "local", label: "Offline on this computer" },
+            { value: "cloud", label: "Your plan or OpenAI key" },
+          ],
+          "select",
+        ),
       ],
     },
     {

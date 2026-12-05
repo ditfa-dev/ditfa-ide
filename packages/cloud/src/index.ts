@@ -34,7 +34,10 @@ export {
   fetchApiModels,
   isLocked,
   requiredPlanFor,
+  fetchEditorModels,
+  lowestPlan,
   type ApiModel,
+  type EditorModel,
   type CloudCatalog,
   type CloudModel,
   type ModelCapabilities,
@@ -53,4 +56,15 @@ export {
 } from "./voice";
 export { readSse, streamChat, type LlmEndpoint, type LlmMessage, type LlmRequest, type LlmResult } from "./llm";
 export { DitfaCloud, type DitfaCloudOptions } from "./client";
-export { OPENAI_VOICES, ditfaSpeech, openAiSpeech, type SpeechBackend, type SpokenAudio } from "./speech";
+export {
+  DITFA_FREE_STT_URL,
+  OPENAI_VOICES,
+  ditfaFreeSpeech,
+  ditfaSpeech,
+  freeSttLanguage,
+  openAiSpeech,
+  splitWav,
+  type SpeechBackend,
+  type SpokenAudio,
+} from "./speech";
+export { fetchConnectors, type CloudConnector } from "./connectors";

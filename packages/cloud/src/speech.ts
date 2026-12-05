@@ -107,3 +107,67 @@ export function ditfaSpeech(client: DitfaVoiceClient, speaks: boolean): SpeechBa
     },
   };
 }
+
+/** Ditfa Speech: Ditfa's own speech-to-text model, free on every plan and without an account. */
+export const DITFA_FREE_STT_URL = "https://voice1.ditfa.com/api/transcribe";
+/** The service takes up to two minutes a request; longer recordings go in pieces. */
+const FREE_STT_MAX_SECONDS = 110;
+const WAV_HEADER_BYTES = 44;
+
+/** The service knows English and Persian; Persian when the language says so, English otherwise. */
+export function freeSttLanguage(language: string | undefined): "en" | "fa" {
+  return language?.toLowerCase().startsWith("fa") ? "fa" : "en";
+}
+
+/** A 16-bit PCM WAV split into WAVs of at most `seconds` each (a WAV that already fits comes back as is). */
+export function splitWav(wav: Uint8Array, seconds: number): Uint8Array[] {
+  if (wav.byteLength <= WAV_HEADER_BYTES) return [wav];
+  const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+  const byteRate = view.getUint32(28, true);
+  const blockAlign = Math.max(1, view.getUint16(32, true));
+  const pcm = wav.subarray(WAV_HEADER_BYTES);
+  const step = Math.max(blockAlign, Math.floor((byteRate * seconds) / blockAlign) * blockAlign);
+  if (!byteRate || pcm.byteLength <= step) return [wav];
+  const pieces: Uint8Array[] = [];
+  for (let start = 0; start < pcm.byteLength; start += step) {
+    const chunk = pcm.subarray(start, Math.min(pcm.byteLength, start + step));
+    const out = new Uint8Array(WAV_HEADER_BYTES + chunk.byteLength);
+    out.set(wav.subarray(0, WAV_HEADER_BYTES), 0);
+    const header = new DataView(out.buffer);
+    header.setUint32(4, 36 + chunk.byteLength, true);
+    header.setUint32(40, chunk.byteLength, true);
+    out.set(chunk, WAV_HEADER_BYTES);
+    pieces.push(out);
+  }
+  return pieces;
+}
+
+function freeSttError(status: number): Error {
+  if (status === 413) return new Error("That recording is too long for Ditfa Speech. Keep each part under two minutes.");
+  if (status === 429 || status === 503) return new Error("Ditfa Speech is busy right now. Try again in a moment.");
+  if (status === 422) return new Error("Ditfa Speech could not read that recording.");
+  return new Error(`Ditfa Speech failed with ${status}.`);
+}
+
+/** Ditfa Speech for dictation: free, online, nothing to download. It has no voices, so it only transcribes. */
+export function ditfaFreeSpeech(fetchImpl: typeof fetch = fetch, url = DITFA_FREE_STT_URL): SpeechBackend {
+  return {
+    label: "Ditfa Speech",
+    speaks: false,
+    async transcribe(wav, options) {
+      const lang = freeSttLanguage(options.language);
+      const parts: string[] = [];
+      for (const piece of splitWav(wav, FREE_STT_MAX_SECONDS)) {
+        const form = new FormData();
+        form.append("lang", lang);
+        form.append("audio", new Blob([piece.slice()], { type: "audio/wav" }), "speech.wav");
+        const response = await fetchImpl(url, { method: "POST", body: form, signal: withTimeout(options.signal), redirect: "error" });
+        if (!response.ok) throw freeSttError(response.status);
+        const body = (await response.json()) as { text?: unknown };
+        if (typeof body.text === "string" && body.text.trim()) parts.push(body.text.trim());
+      }
+      return parts.join(" ");
+    },
+    synthesize: async () => null,
+  };
+}

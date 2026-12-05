@@ -428,6 +428,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         void controller.localDictation.install(message.model === "fast" ? "fast" : "accurate");
         break;
 
+      case "useFreeDictation":
+        await controller.useFreeDictation();
+        break;
+
       case "cancelLocalDictation":
         controller.localDictation.cancel();
         break;

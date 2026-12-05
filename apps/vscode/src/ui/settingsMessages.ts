@@ -7,6 +7,7 @@ import {
   isLanguageId,
   isWebUrl,
   mcpServerProblem,
+  skillNameProblem,
   type FeatureKey,
   type FeatureModel,
   type NumberSettingKey,
@@ -127,6 +128,7 @@ const CHECKS: { [K in SettingKey]: Check<SettingValue<K>> } = {
   "voice.handsFree": flag,
   "voice.autoSendDictation": flag,
   "voice.captureSource": oneOf("auto", "panel", "system", "browser"),
+  "voice.dictationEngine": oneOf("auto", "local", "ditfa", "cloud"),
   "roundtable.defaultMode": oneOf("review", "team"),
   "roundtable.participants": participants,
   "roundtable.maxRounds": whole("roundtable.maxRounds"),
@@ -191,6 +193,7 @@ function parseAction(raw: unknown, snapshot: SettingsSnapshot | null): SettingsA
     case "signOut":
     case "useApiKey":
     case "openSkillsFolder":
+    case "openConnectors":
     case "openRules":
     case "createRules":
     case "runDoctor":
@@ -229,8 +232,29 @@ function parseAction(raw: unknown, snapshot: SettingsSnapshot | null): SettingsA
       if (!snapshot || typeof name !== "string" || typeof target !== "string" || (transport !== "stdio" && transport !== "http")) {
         return "malformed MCP server";
       }
-      const problem = mcpServerProblem({ name, transport, target }, snapshot.mcp.servers.map((server) => server.name));
-      return problem ? `MCP server refused: ${problem.message}` : { type, name: name.trim(), transport, target: target.trim() };
+      // Editing keeps the server's name; only a server that exists can be replaced.
+      const replace = raw.replace === true && snapshot.mcp.servers.some((server) => server.name === name.trim());
+      const others = snapshot.mcp.servers.map((server) => server.name).filter((other) => !replace || other !== name.trim());
+      const problem = mcpServerProblem({ name, transport, target }, others);
+      return problem
+        ? `MCP server refused: ${problem.message}`
+        : { type, name: name.trim(), transport, target: target.trim(), ...(replace ? { replace } : {}) };
+    }
+    case "toggleSkill":
+    case "editSkill":
+    case "deleteSkill": {
+      const skill = snapshot?.skills.find((candidate) => candidate.path === raw.path);
+      if (!skill) return `unknown skill ${describe(raw.path)}`;
+      if (type === "editSkill") return { type, path: skill.path };
+      if (type === "deleteSkill") {
+        return skill.scope === "user" || skill.scope === "repo" ? { type, path: skill.path } : "built-in skills can only be turned off";
+      }
+      return typeof raw.enabled === "boolean" ? { type, path: skill.path, enabled: raw.enabled } : "malformed skill toggle";
+    }
+    case "createSkill": {
+      if (!snapshot || typeof raw.name !== "string") return "malformed skill";
+      const problem = skillNameProblem(raw.name, snapshot.skills.map((skill) => skill.name));
+      return problem ? `skill refused: ${problem}` : { type, name: raw.name.trim() };
     }
     case "removeMcpServer":
     case "toggleMcpServer": {

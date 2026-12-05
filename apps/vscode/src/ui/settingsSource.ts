@@ -1,3 +1,5 @@
+import { homedir } from "node:os";
+import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 import * as vscode from "vscode";
 
 import { planLabel, usageLeft, type CloudProfile } from "@ditfa-ide/cloud";
@@ -83,12 +85,13 @@ export class ControllerSettingsSource implements SettingsDataSource, vscode.Disp
       ...FALLBACK_LINKS,
       ...(view.links ? { billing: view.links.billing, manage: view.links.billing, apiKeys: view.links.apiKeys, connections: view.links.connections } : {}),
     };
-    const [models, providers, mcp, skills, voices] = await Promise.all([
+    const [models, providers, mcp, skills, voices, connectors] = await Promise.all([
       this.models(),
       this.providers(),
       this.controller.mcpServers().catch(() => []),
       this.controller.skills(),
       this.voices(),
+      view.signedIn ? this.controller.ditfa.cloud.connectors().catch(() => null) : Promise.resolve(null),
     ]);
     const root = resolveWorkspaceRoot();
     const rulesUri = root ? vscode.Uri.joinPath(vscode.Uri.file(root), "AGENTS.md") : null;
@@ -172,6 +175,7 @@ export class ControllerSettingsSource implements SettingsDataSource, vscode.Disp
         handsFree: config.get<boolean>("voice.handsFree", true),
         autoSendDictation: config.get<boolean>("voice.autoSendDictation", false),
         captureSource: config.get<"auto" | "panel" | "system" | "browser">("voice.captureSource", "auto"),
+        dictationEngine: config.get<"auto" | "local" | "ditfa" | "cloud">("voice.dictationEngine", "auto"),
       },
       roundtable: {
         defaultMode: config.get<"review" | "team">("roundtable.defaultMode", "review"),
@@ -182,6 +186,7 @@ export class ControllerSettingsSource implements SettingsDataSource, vscode.Disp
       mcp: {
         servers: mcp,
         ditfaTools: { connected: Boolean(this.controller.ditfa.toolsConfig()) },
+        connectors,
         ...this.terminalStatus(),
       },
       skills,
@@ -255,6 +260,41 @@ export class ControllerSettingsSource implements SettingsDataSource, vscode.Disp
         this.emitter.fire();
         return;
       }
+      case "openConnectors":
+        await vscode.env.openExternal(vscode.Uri.parse(`${this.controller.ditfa.cloud.webUrl}/plugins?tab=connectors`));
+        return;
+      case "toggleSkill":
+        await this.controller.setSkillEnabled(action.path, action.enabled);
+        this.emitter.fire();
+        return;
+      case "editSkill":
+        await vscode.window.showTextDocument(vscode.Uri.file(action.path));
+        return;
+      case "deleteSkill": {
+        // Only a skill the engine lists as the user's or the project's, and only its own folder.
+        const skill = (await this.controller.skills()).find((item) => item.path === action.path);
+        if (!skill || (skill.scope !== "user" && skill.scope !== "repo")) {
+          throw new Error("Only your own skills and this project's can be deleted. Turn this one off instead.");
+        }
+        const folder = skillFolderToDelete(skill.path, [userSkillsFolder().fsPath, ...workspaceFolderPaths(), homedir()]);
+        if (!folder) throw new Error("That skill is not in a folder of its own, so it was left alone.");
+        // The skill is its folder (SKILL.md and what it ships with); it goes to the trash, so it can come back.
+        await vscode.workspace.fs.delete(vscode.Uri.file(folder), { recursive: true, useTrash: true });
+        this.emitter.fire();
+        return;
+      }
+      case "createSkill": {
+        const folder = vscode.Uri.joinPath(userSkillsFolder(), action.name);
+        const file = vscode.Uri.joinPath(folder, "SKILL.md");
+        // A SKILL.md already there (perhaps one the engine could not read) is opened, never overwritten.
+        if (!(await exists(file))) {
+          await vscode.workspace.fs.createDirectory(folder);
+          await vscode.workspace.fs.writeFile(file, Buffer.from(skillTemplate(action.name), "utf8"));
+        }
+        await vscode.window.showTextDocument(file);
+        this.emitter.fire();
+        return;
+      }
       case "addMcpServer": {
         const value =
           action.transport === "http"
@@ -263,7 +303,8 @@ export class ControllerSettingsSource implements SettingsDataSource, vscode.Disp
                 const [command, ...args] = splitCommand(action.target);
                 return { command: command ?? "", args };
               })();
-        await this.controller.writeMcpServer(action.name, value);
+        if (action.replace) await this.controller.editMcpServer(action.name, value);
+        else await this.controller.writeMcpServer(action.name, value);
         this.emitter.fire();
         return;
       }
@@ -279,7 +320,7 @@ export class ControllerSettingsSource implements SettingsDataSource, vscode.Disp
         const root = resolveWorkspaceRoot();
         const uri = root
           ? vscode.Uri.joinPath(vscode.Uri.file(root), ".ditfa", "skills")
-          : vscode.Uri.joinPath(vscode.Uri.file(process.env.HOME ?? "/"), ".ditfa", "skills");
+          : userSkillsFolder();
         await vscode.workspace.fs.createDirectory(uri);
         await vscode.commands.executeCommand("revealFileInOS", uri);
         return;
@@ -421,6 +462,21 @@ function initials(name: string | null, email: string | null): string {
   return (parts.length > 1 ? `${parts[0]?.[0] ?? ""}${parts[1]?.[0] ?? ""}` : source.slice(0, 2)).toUpperCase();
 }
 
+/** A new skill's SKILL.md: the front matter the engine reads, and a body to fill in. */
+export function skillTemplate(name: string): string {
+  return [
+    "---",
+    `name: ${name}`,
+    "description: One sentence on what this skill does and when the agent should use it.",
+    "---",
+    "",
+    `# ${name}`,
+    "",
+    "Steps the agent follows, in order. Name the files, commands and checks it should use.",
+    "",
+  ].join("\n");
+}
+
 async function exists(uri: vscode.Uri): Promise<boolean> {
   try {
     await vscode.workspace.fs.stat(uri);
@@ -443,4 +499,31 @@ function splitCommand(line: string): string[] {
 /** The keychain entry a provider's key is kept under; OpenAI's engine login has no variable, so it has its own. */
 function keyEnv(provider: ProviderInfo): string | null {
   return provider.envKey ?? (provider.id === "openai" ? OPENAI_KEY_ENV : null);
+}
+
+/** Where the engine reads the user's own skills: `<ditfa home>/skills`. */
+function userSkillsFolder(): vscode.Uri {
+  const home = readSettings().ditfaHome || vscode.Uri.joinPath(vscode.Uri.file(homedir()), ".ditfa").fsPath;
+  return vscode.Uri.joinPath(vscode.Uri.file(home), "skills");
+}
+
+function workspaceFolderPaths(): string[] {
+  return (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath);
+}
+
+/**
+ * The folder to trash for a skill at `skillPath`: the folder that holds its SKILL.md. Null when the file is not a
+ * SKILL.md, or when that folder is a skills root, a workspace folder, the home folder or one above them.
+ */
+export function skillFolderToDelete(skillPath: string, protectedFolders: readonly string[]): string | null {
+  if (basename(skillPath) !== "SKILL.md") return null;
+  const folder = dirname(resolve(skillPath));
+  const skillsRoot = basename(folder) === "skills" || basename(dirname(folder)) === "";
+  if (skillsRoot) return null;
+  const inside = (child: string, parent: string) => {
+    const rel = relative(parent, child);
+    return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  };
+  if (protectedFolders.some((guarded) => inside(resolve(guarded), folder))) return null;
+  return folder;
 }

@@ -32,7 +32,14 @@ export interface SettingsDataSource {
 export type SettingsLogger = Pick<Logger, "warn" | "error">;
 
 /** Actions that change nothing the snapshot shows, so no fresh one needs to follow them. */
-const READ_ONLY: ReadonlySet<SettingsAction["type"]> = new Set(["openSkillsFolder", "openRules", "runDoctor", "showLogs"]);
+const READ_ONLY: ReadonlySet<SettingsAction["type"]> = new Set([
+  "openSkillsFolder",
+  "openRules",
+  "editSkill",
+  "openConnectors",
+  "runDoctor",
+  "showLogs",
+]);
 
 /** Shown when a change no longer fits the saved settings, for example a model that has just been removed. */
 const REFUSED = "That change no longer fits your current settings, so it was not saved.";
@@ -243,9 +250,13 @@ export class SettingsPanel {
 function confirmation(action: SettingsSourceAction): string | null {
   switch (action.type) {
     case "addMcpServer":
-      return `Added ${action.name}. It starts with the next conversation.`;
+      return `${action.replace ? "Saved" : "Added"} ${action.name}. It starts with the next conversation.`;
     case "removeMcpServer":
       return `Removed ${action.name}.`;
+    case "deleteSkill":
+      return "Moved the skill to the trash.";
+    case "createSkill":
+      return `Created ${action.name}. Write what it should do, then use it with /${action.name}.`;
     default:
       return null;
   }

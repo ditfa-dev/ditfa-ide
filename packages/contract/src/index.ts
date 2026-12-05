@@ -796,6 +796,7 @@ export type WebviewMessage =
   | { type: "voiceStop" }
   /** Sets up offline dictation with the chosen model, or stops a setup in progress. */
   | { type: "setupLocalDictation"; model: "fast" | "accurate" }
+  | { type: "useFreeDictation" }
   | { type: "cancelLocalDictation" }
   /** Voice mode's mute button: audio is dropped while muted, the conversation stays open. */
   | { type: "voiceMute"; muted: boolean }

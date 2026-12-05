@@ -189,6 +189,8 @@ export interface CompletionSettings {
 }
 
 export type CaptureSource = "auto" | "panel" | "system" | "browser";
+/** What dictation runs on: see `ditfa.voice.dictationEngine`. */
+export type DictationEngine = "auto" | "local" | "ditfa" | "cloud";
 
 export interface VoiceSettings {
   /** A BCP 47 tag such as `en-US`, or `auto` to detect it. */
@@ -200,6 +202,7 @@ export interface VoiceSettings {
   handsFree: boolean;
   autoSendDictation: boolean;
   captureSource: CaptureSource;
+  dictationEngine: DictationEngine;
 }
 
 export type RoundtableMode = "review" | "team";
@@ -239,19 +242,37 @@ export type TerminalAccess = "off" | "ask" | "allow";
  */
 export type TerminalBridgeState = "off" | "signedOut" | "connecting" | "connected" | "standby" | "refused";
 
+/** A connector installed on the Ditfa account (Plugins on the web); the agent reaches it through Ditfa tools. */
+export interface AccountConnector {
+  id: string;
+  name: string;
+  /** `ok`, `needs_reconnect`, `error`, … as the web reports it. */
+  status: string;
+  toolCount: number | null;
+  iconUrl: string | null;
+}
+
 export interface McpSettings {
   servers: McpServer[];
   /** The Ditfa account's own tools: web search, media and connected apps. */
   ditfaTools: { connected: boolean; endpoint?: string };
+  /** The account's connectors; null when signed out or the list could not be read. */
+  connectors: AccountConnector[] | null;
   terminalAccess: TerminalAccess;
   terminalBridge: TerminalBridgeState;
   terminalBridgeError?: string;
 }
 
+export type SkillScope = "user" | "repo" | "system" | "admin";
+
 export interface SkillInfo {
   name: string;
   description: string;
+  /** The skill's SKILL.md. */
   path: string;
+  enabled: boolean;
+  /** Where it comes from: the user's or the project's (editable), or built into Ditfa (can only be turned off). */
+  scope: SkillScope;
 }
 
 export interface RulesInfo {
@@ -332,10 +353,19 @@ export type SettingsAction =
   | { type: "clearProviderKey"; providerId: string }
   /** `url` must be one of the snapshot's `links`, or `upgrade.url`. */
   | { type: "openLink"; url: string }
-  | { type: "addMcpServer"; name: string; transport: McpTransport; target: string }
+  /** `replace`: the server of that name is being edited, not added. */
+  | { type: "addMcpServer"; name: string; transport: McpTransport; target: string; replace?: boolean }
   | { type: "removeMcpServer"; name: string }
   | { type: "toggleMcpServer"; name: string; enabled: boolean }
   | { type: "openSkillsFolder" }
+  | { type: "toggleSkill"; path: string; enabled: boolean }
+  /** Opens the skill's SKILL.md in the editor. */
+  | { type: "editSkill"; path: string }
+  /** User and project skills only: their folder goes to the trash. */
+  | { type: "deleteSkill"; path: string }
+  /** A new user skill (`~/.ditfa/skills/<name>/SKILL.md`), opened to write. */
+  | { type: "createSkill"; name: string }
+  | { type: "openConnectors" }
   | { type: "openRules" }
   | { type: "createRules" }
   | { type: "runDoctor" }
@@ -486,6 +516,15 @@ export interface McpServerProblem {
  * shows it next to the field; the host refuses the action outright. Names
  * become config keys, so they stay to letters, digits, `-` and `_`.
  */
+/** A skill folder name: what `/name` in the chat runs. */
+export function skillNameProblem(name: string, existing: readonly string[]): string | null {
+  const clean = name.trim();
+  if (!clean) return "Give the skill a name.";
+  if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(clean)) return "Use lowercase letters, digits and dashes, up to 64 characters.";
+  if (existing.includes(clean)) return `There is already a skill called ${clean}.`;
+  return null;
+}
+
 export function mcpServerProblem(input: McpServerInput, existing: readonly string[]): McpServerProblem | null {
   const name = input.name.trim();
   if (!name) {

@@ -1543,7 +1543,7 @@ function isMac(): boolean {
 function filteredModels(pop: Extract<Popover, { kind: "models" }>) {
   const filter = pop.filter.trim().toLowerCase();
   return (pop.catalog?.models ?? []).filter(
-    (model) => !filter || model.id.toLowerCase().includes(filter) || model.label.toLowerCase().includes(filter),
+    (model) => !filter || `${model.id} ${model.label ?? ""}`.toLowerCase().includes(filter),
   );
 }
 
@@ -1912,7 +1912,13 @@ function onRootKey(event: KeyboardEvent): void {
       renderPopover();
     } else if (event.key === "Enter") {
       event.preventDefault();
-      const picked = models[popover.index]?.id ?? popover.filter.trim();
+      const row = models[popover.index];
+      // A locked model opens the upgrade page; Enter never starts a conversation on a model the plan lacks.
+      if (row?.locked) {
+        vscode.postMessage({ type: "openUpgrade" });
+        return;
+      }
+      const picked = row?.id ?? popover.filter.trim();
       if (picked) {
         chooseModel(picked, null);
       }
@@ -2122,10 +2128,17 @@ function onClick(event: MouseEvent): void {
     const model = hit("[data-dictation-install]")?.dataset.dictationInstall === "fast" ? "fast" : "accurate";
     dictationSetupOpen = true;
     vscode.postMessage({ type: "setupLocalDictation", model });
+  } else if (hit("[data-dictation-free]")) {
+    // Ditfa Speech: nothing to download, so dictation starts as soon as the host says it is on.
+    dictationSetupOpen = true;
+    dictationFreePending = true;
+    vscode.postMessage({ type: "useFreeDictation" });
+    renderVoice();
   } else if (hit("[data-dictation-cancel]")) {
     vscode.postMessage({ type: "cancelLocalDictation" });
   } else if (hit("[data-dictation-close]")) {
     dictationSetupOpen = false;
+    dictationFreePending = false;
     renderVoice();
   } else if (hit("[data-dictation-setup]")) {
     voice = { ...voice, mode: null, phase: "idle", error: null };
@@ -2628,8 +2641,8 @@ function renderBanner(): void {
   const next = ditfa.upgrade?.planLabel ?? "Plus";
   host.innerHTML = `
     <div class="banner-text">
-      <strong>Ditfa models in the editor come with ${escapeHtml(next)}</strong>
-      <span>You are on ${escapeHtml(ditfa.planLabel ?? "Free")}. Upgrade, or keep going with your own API key or a local model.</span>
+      <strong>No Ditfa model is on your plan yet</strong>
+      <span>You are on ${escapeHtml(ditfa.planLabel ?? "Free")}. Upgrade to ${escapeHtml(next)}, or keep going with your own API key or a local model.</span>
     </div>
     <div class="banner-actions">
       <button class="primary small" type="button" data-open-upgrade>${icons.sparkles}<span>Get ${escapeHtml(next)}</span></button>
@@ -2679,6 +2692,8 @@ function renderVoice(): void {
 
 /** The offline dictation setup card is open above the composer. */
 let dictationSetupOpen = false;
+/** Ditfa Speech was picked in the card; dictation starts once the host has switched to it. */
+let dictationFreePending = false;
 
 /**
  * Dictation stays in the composer. While it runs: a slim bar with the level, the last phrase typed, and a check
@@ -2688,9 +2703,10 @@ function renderDictationBar(): void {
   const bar = document.getElementById("voice-bar") as HTMLElement;
   const toolbar = document.getElementById("toolbar") as HTMLElement;
   const local = state.header.voice.local;
-  if (dictationSetupOpen && local.state === "ready") {
+  if (dictationSetupOpen && (local.state === "ready" || (dictationFreePending && state.header.voice.dictation))) {
     // Set up while the card was open: start talking right away.
     dictationSetupOpen = false;
+    dictationFreePending = false;
     window.setTimeout(() => startVoice("dictation"), 0);
   }
   const dictating = voice.mode === "dictation" && (voice.active || voice.phase === "error");
@@ -2740,8 +2756,11 @@ function renderDictationBar(): void {
 function dictationSetupCard(): string {
   const local = state.header.voice.local;
   const close = `<button class="tool icon-only dict-close" type="button" data-dictation-close aria-label="Close">${icons.close}</button>`;
-  const head = `<div class="dict-head"><span class="dict-icon">${icons.mic}</span><span class="dict-title"><strong>Offline dictation</strong>
-    <small>Free and private: speech becomes text on this computer, with no account, no API and no internet.</small></span>${close}</div>`;
+  const head = `<div class="dict-head"><span class="dict-icon">${icons.mic}</span><span class="dict-title"><strong>Dictation</strong>
+    <small>Free on every plan. Use Ditfa Speech right away, or download a model to dictate offline and privately.</small></span>${close}</div>`;
+  const free = `<button class="dict-option free" type="button" data-dictation-free${dictationFreePending ? ' aria-busy="true"' : ""}>
+      <span class="dict-option-title">Ditfa Speech<span class="dict-badge">Free</span></span>
+      <small>Ditfa's own model, online. Nothing to download; English and Persian.</small><span class="dict-size">Online</span></button>`;
   const recorder = local.recorderProblem
     ? `<p class="dict-note warn">${icons.warn}<span>Microphone: ${escapeHtml(local.recorderProblem)}${local.canInstall ? " Setup installs sox to record instead." : ""}</span></p>`
     : "";
@@ -2758,15 +2777,16 @@ function dictationSetupCard(): string {
       <small>${escapeHtml(detail)}</small><span class="dict-size">${escapeHtml(size)}</span></button>`;
   const choices = local.canInstall
     ? `<div class="dict-options">
-        ${option("accurate", "Accurate", "574 MB", "Every major language, Persian and Arabic included. Fast on Apple Silicon.", true)}
-        ${option("fast", "Fast", "82 MB", "Quickest on any computer; best for English.", false)}
+        ${free}
+        ${option("accurate", "Offline · Accurate", "574 MB", "Every major language, Persian and Arabic included. Fast on Apple Silicon.", true)}
+        ${option("fast", "Offline · Fast", "82 MB", "Quickest on any computer; best for English.", false)}
       </div>`
-    : `<p class="dict-note">${escapeHtml(local.installHint ?? "Install whisper.cpp to dictate offline.")}</p>`;
+    : `<div class="dict-options">${free}</div><p class="dict-note">${escapeHtml(local.installHint ?? "Install whisper.cpp to dictate offline.")}</p>`;
   const error = local.error ? `<p class="dict-note error" role="alert">${icons.warn}<span>${escapeHtml(local.error)}</span></p>` : "";
   const cloud = state.header.voice.backend
     ? ""
     : `<p class="dict-alt">Or dictate through <button class="link" type="button" data-sign-in>your Ditfa plan</button> or <button class="link" type="button" data-voice-add-key>an OpenAI key</button>.</p>`;
-  return `${head}${error}${recorder}${choices}<p class="dict-alt">Downloaded once and checked against its published checksum.</p>${cloud}`;
+  return `${head}${error}${recorder}${choices}<p class="dict-alt">Offline models download once and are checked against their published checksum.</p>${cloud}`;
 }
 
 /** Voice mode: the whole panel becomes a conversation with Ditfa, like Ditfa's own voice mode. */

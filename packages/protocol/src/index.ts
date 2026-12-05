@@ -8,6 +8,8 @@
  */
 import type { InitializeParams } from "./generated/InitializeParams";
 import type { ConfigValueWriteParams } from "./generated/v2/ConfigValueWriteParams";
+import type { SkillsConfigWriteParams } from "./generated/v2/SkillsConfigWriteParams";
+import type { SkillsConfigWriteResponse } from "./generated/v2/SkillsConfigWriteResponse";
 import type { ConfigWriteResponse } from "./generated/v2/ConfigWriteResponse";
 import type { ListMcpServerStatusParams } from "./generated/v2/ListMcpServerStatusParams";
 import type { ListMcpServerStatusResponse } from "./generated/v2/ListMcpServerStatusResponse";
@@ -133,6 +135,7 @@ export interface RequestMap {
   "thread/rollback": { params: ThreadRollbackParams; result: ThreadRollbackResponse };
   "thread/delete": { params: ThreadDeleteParams; result: ThreadDeleteResponse };
   "skills/list": { params: SkillsListParams; result: SkillsListResponse };
+  "skills/config/write": { params: SkillsConfigWriteParams; result: SkillsConfigWriteResponse };
 
   "turn/start": { params: TurnStartParams; result: TurnStartResponse };
   "turn/interrupt": { params: TurnInterruptParams; result: TurnInterruptResponse };

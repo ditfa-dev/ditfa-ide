@@ -4,7 +4,7 @@ import { settingsIcons } from "./icons";
 import { modelGroups } from "./models";
 import { agentGroups, completionGroups, roundtableGroups, voiceGroups } from "./preferences";
 import { matches, queryWords } from "./search";
-import { aboutGroups, skillGroups, toolGroups } from "./tools";
+import { aboutGroups, pluginGroups } from "./tools";
 import type { Group, Row, SectionId, ViewContext } from "./view";
 
 /** The sections in navigation order, and the page markup built from them. */
@@ -65,18 +65,11 @@ export const SECTIONS: readonly Section[] = [
     groups: roundtableGroups,
   },
   {
-    id: "mcp",
-    title: "MCP & tools",
-    summary: "Tools the agent can call: Ditfa's own and your MCP servers.",
+    id: "plugins",
+    title: "Plugins",
+    summary: "What the agent can use: your Ditfa account's tools and connectors, MCP servers on this computer, skills and project rules.",
     icon: settingsIcons.plug,
-    groups: toolGroups,
-  },
-  {
-    id: "skills",
-    title: "Skills & rules",
-    summary: "What the agent should know about this project, and the skills it can use.",
-    icon: settingsIcons.book,
-    groups: skillGroups,
+    groups: pluginGroups,
   },
   {
     id: "about",

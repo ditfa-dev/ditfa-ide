@@ -5,6 +5,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.0] — 2026-12-05
+
+### Added
+
+- **Ditfa's models on every plan, Free included.** Signed in to Ditfa, the agent runs on the models your plan includes, the same ones as Ditfa on the web, and counts against the same usage. Free no longer asks you to upgrade first. Models your plan does not include show with a lock and the plan that has them. Needs the matching Ditfa server update.
+- **One Plugins page.** MCP & tools and Skills & rules are now one Settings page:
+  - **Your Ditfa account's connectors.** GitHub, Notion and the other apps you connected on the web show here with their status, and the agent can use them too. **Open Plugins** adds more.
+  - **Popular servers in one click.** Context7, Playwright, DeepWiki, Memory and Fetch fill the form for you. **Edit** changes a server's command or URL and keeps its environment and headers.
+  - **Skills you can manage.** Turn any skill on or off, built-in ones included. Open one to edit it, delete your own (they go to the trash), or name a new one and start from a template.
+- **Ditfa Speech: free dictation on every plan.** The microphone's setup card now offers Ditfa Speech next to the two offline models. It is Ditfa's own speech-to-text model, online and in English and Persian, with nothing to download and no sign-in. Choose what dictation runs on in Settings → Voice → Dictation.
+
+### Fixed
+
+- **Model names show as names.** The model menu shows each Ditfa model's name from your plan instead of its internal id, and searching finds a model by either.
+- **Adding an MCP server is clearer.** The name field no longer looks filled in when it is empty.
+
 ## [1.0.1] — 2026-12-05
 
 ### Fixed
