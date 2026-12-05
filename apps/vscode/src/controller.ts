@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as vscode from "vscode";
 
-import { contextWindowTokens, ditfaSpeech, openAiSpeech, planLabel, type LlmRequest, type LlmResult, type SpeechBackend, type VoiceConfig } from "@ditfa-ide/cloud";
+import { contextWindowTokens, ditfaSpeech, openAiSpeech, planLabel, usageLeft, type LlmRequest, type LlmResult, type SpeechBackend, type VoiceConfig } from "@ditfa-ide/cloud";
 import { AccountManager } from "@ditfa-ide/vscode/account/accountManager";
 import { DitfaAccount, DITFA_TOOLS_ENV } from "@ditfa-ide/vscode/account/ditfaAccount";
 import { RoundTableService } from "@ditfa-ide/vscode/roundtable/roundTableService";
@@ -1835,7 +1835,7 @@ export class DitfaController implements vscode.Disposable {
       plan: view.plan,
       planLabel: view.planLabel,
       modelsIncluded: view.modelsIncluded,
-      credits: profile ? { used: profile.credits.used, limit: profile.credits.limit } : null,
+      usageLeft: usageLeft(profile),
       upgrade: profile?.upgrade ? { planLabel: planLabel(profile.upgrade.plan), url: profile.upgrade.url } : null,
     };
   }

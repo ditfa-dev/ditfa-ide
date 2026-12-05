@@ -461,8 +461,8 @@ export interface DitfaAccountHeader {
   planLabel: string | null;
   /** The plan includes Ditfa models in the editor; `false` puts the upgrade card in front of the Ditfa provider. */
   modelsIncluded: boolean | null;
-  /** Chat credits in the plan's rolling window; `limit: null` is unlimited. */
-  credits: { used: number; limit: number | null } | null;
+  /** Whole percent left of the plan's usage (the tighter rolling window); `null` when unlimited or unknown. */
+  usageLeft: number | null;
   upgrade: { planLabel: string; url: string } | null;
 }
 

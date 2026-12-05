@@ -149,7 +149,7 @@ const state: SessionState = {
       plan: null,
       planLabel: null,
       modelsIncluded: null,
-      credits: null,
+      usageLeft: null,
       upgrade: null,
     },
     modelCapabilities: null,
@@ -506,9 +506,6 @@ function renderHeader(): void {
     <button class="thread-title" type="button" data-open-history title="Conversations">
       <span>${escapeHtml(title)}</span>${icons.chevron}
     </button>
-    <button class="voice-launch${state.header.voice.conversation ? "" : " unavailable"}" type="button" data-voice-mode
-      title="${escapeHtml(state.header.voice.conversation ? `Voice mode: talk with Ditfa${state.header.voice.backend ? ` (${state.header.voice.backend})` : ""}` : (state.header.voice.reason ?? "Voice mode"))}"
-      aria-label="Voice mode">${icons.wave}</button>
     <button class="tool" type="button" data-new-thread title="New conversation">${icons.plus}</button>
     <button class="tool" type="button" data-open-history title="Conversations">${icons.history}</button>
     ${accountChip()}
@@ -528,9 +525,7 @@ function accountChip(): string {
   if (!ditfa.signedIn) {
     return `<button class="account-chip signed-out" type="button" data-sign-in title="Sign in to Ditfa" aria-label="Sign in to Ditfa">${icons.user}<span>Sign in</span></button>`;
   }
-  const credits = ditfa.credits;
-  const left =
-    credits && credits.limit !== null ? `${Math.max(0, credits.limit - credits.used)} of ${credits.limit} credits left` : "";
+  const left = ditfa.usageLeft !== null ? `${ditfa.usageLeft}% of your plan's usage left` : "";
   const title = [ditfa.email ?? ditfa.name, ditfa.planLabel ? `${ditfa.planLabel} plan` : null, left].filter(Boolean).join(" · ");
   return `<button class="account-chip" type="button" data-open-profile title="${escapeHtml(title)}">
       <span class="avatar">${escapeHtml(initials(ditfa.name, ditfa.email))}</span>
@@ -1424,16 +1419,33 @@ function renderToolbar(): void {
   const typed = composer.value.trim().length > 0;
   const table = runningTable() !== null;
   const stop = (state.turnActive || table) && !typed;
-  const icon = stop ? "stop" : state.turnActive ? "queue" : "send";
+  // Nothing to send and nothing running: the round button starts voice mode, as in a phone's chat apps. The first
+  // character typed (or a file or skill attached) turns it back into Send.
+  const voiceButton = !stop && !state.turnActive && !typed && attachments.length === 0 && pendingSkill === null;
+  const icon = stop ? "stop" : state.turnActive ? "queue" : voiceButton ? "wave" : "send";
   // Swapping the icon under a pressed button can lose the click, so it only changes when it has to.
   if (send.dataset.icon !== icon) {
     send.dataset.icon = icon;
     send.innerHTML = icons[icon];
   }
-  send.title = stop ? (table ? "Stop the round table (Esc)" : "Stop (Esc)") : state.turnActive ? "Queue: send when this turn ends" : "Send";
-  send.setAttribute("aria-label", send.title);
+  const voiceReady = header.voice.conversation;
+  send.title = stop
+    ? table
+      ? "Stop the round table (Esc)"
+      : "Stop (Esc)"
+    : state.turnActive
+      ? "Queue: send when this turn ends"
+      : voiceButton
+        ? voiceReady
+          ? `Voice mode: talk with Ditfa${header.voice.backend ? ` (${header.voice.backend})` : ""}`
+          : (header.voice.reason ?? "Voice mode")
+        : "Send";
+  send.setAttribute("aria-label", voiceButton ? "Voice mode" : send.title);
   send.classList.toggle("stop", stop);
-  send.disabled = header.connection !== "ready" && !table;
+  send.classList.toggle("voice", voiceButton);
+  send.classList.toggle("unavailable", voiceButton && !voiceReady);
+  // Voice mode explains itself when it cannot start, so its button stays clickable without a connection.
+  send.disabled = header.connection !== "ready" && !table && !voiceButton;
 
 
   const hint = document.getElementById("composer-hint") as HTMLElement;
@@ -2079,7 +2091,8 @@ function onClick(event: MouseEvent): void {
   }
 
   if (hit("#send")) {
-    submit();
+    if (hit("#send")?.dataset.icon === "wave") startVoice("conversation");
+    else submit();
   } else if (hit("#attach")) {
     popover = popover?.kind === "attach" ? null : { kind: "attach" };
     renderPopover();

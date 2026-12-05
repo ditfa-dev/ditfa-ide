@@ -1,7 +1,8 @@
 import * as vscode from "vscode";
 
-import { planLabel, usageFraction } from "@ditfa-ide/cloud";
+import { planLabel, usageLeft, type CloudProfile } from "@ditfa-ide/cloud";
 import type {
+  CreditUsage,
   FeatureKey,
   FeatureModels,
   QuotaUsage,
@@ -42,6 +43,17 @@ const PERKS: Record<string, string[]> = {
 };
 
 /** The Settings & Profile panel's view of the extension: account and usage from Ditfa, the rest from settings. */
+
+/** The plan's usage as a share left: plans bill tokens, so the panel shows a percentage, never a count. */
+export function planUsage(profile: Pick<CloudProfile, "usage">): CreditUsage {
+  const left = usageLeft(profile);
+  if (left === null) return { used: 0, limit: null, unit: "percent" };
+  const tight = profile.usage
+    ? [profile.usage.window, profile.usage.weekly].filter((window) => !window.unlimited).sort((a, b) => a.leftPercent - b.leftPercent)[0]
+    : undefined;
+  return { used: 100 - left, limit: 100, unit: "percent", ...(tight ? { windowHours: tight.hours } : {}) };
+}
+
 export class ControllerSettingsSource implements SettingsDataSource, vscode.Disposable {
   private readonly emitter = new vscode.EventEmitter<void>();
   private readonly subscriptions: vscode.Disposable[];
@@ -64,7 +76,7 @@ export class ControllerSettingsSource implements SettingsDataSource, vscode.Disp
 
   async snapshot(): Promise<SettingsSnapshot> {
     const view = this.controller.ditfa.view;
-    const profile = view.signedIn ? await this.controller.ditfa.refreshProfile() : null;
+    const profile = view.signedIn ? await this.controller.ditfa.refreshProfile(true) : null;
     const settings = readSettings();
     const config = vscode.workspace.getConfiguration("ditfa");
     const links: SettingsLinks = {
@@ -121,7 +133,7 @@ export class ControllerSettingsSource implements SettingsDataSource, vscode.Disp
         source: view.signedIn ? "ditfa" : settings.provider === "ollama" || settings.provider === "lmstudio" ? "local" : settings.provider ? "apiKey" : null,
       },
       usage: profile
-        ? { credits: { used: profile.credits.used, limit: usageFraction(profile.credits.used, profile.credits.limit) === null ? null : profile.credits.limit }, quotas }
+        ? { credits: planUsage(profile), quotas }
         : null,
       upgrade: next
         ? { nextPlan: planLabel(next.plan), label: `Upgrade to ${planLabel(next.plan)}`, url: next.url, perks: PERKS[next.plan] ?? [] }

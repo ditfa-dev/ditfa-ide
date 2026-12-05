@@ -147,15 +147,22 @@ export class DitfaAccount implements vscode.Disposable {
   }
 
   /** Re-reads plan and usage; a failure keeps the last profile (the panel shows it as it was). */
-  async refreshProfile(): Promise<CloudProfile | null> {
+  /**
+   * `quiet` is for a reader that already has what it asked for (the settings page): it re-reads on every change,
+   * and the server's usage windows move with the clock, so firing for it would have it fetch again and again.
+   */
+  async refreshProfile(quiet = false): Promise<CloudProfile | null> {
     if (!this.stored) return null;
     try {
+      const before = JSON.stringify(this.profileCache ?? null);
       this.profileCache = await this.cloud.profile();
+      let changed = !quiet && JSON.stringify(this.profileCache) !== before;
       if (this.stored && this.profileCache.plan.id !== this.stored.plan) {
         this.stored = { ...this.stored, plan: this.profileCache.plan.id };
         await this.persist();
+        changed = true;
       }
-      this.fire();
+      if (changed) this.fire();
     } catch (error) {
       this.logger.debug(`profile refresh failed: ${describe(error)}`);
     }

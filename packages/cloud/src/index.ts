@@ -19,10 +19,13 @@ export {
 export {
   canUseDitfaModels,
   formatBytes,
+  normalizeProfile,
   planLabel,
   usageFraction,
+  usageLeft,
   type CloudProfile,
   type MediaMeter,
+  type UsageWindow,
   type PlanId,
 } from "./account";
 export {

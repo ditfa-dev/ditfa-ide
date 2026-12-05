@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.0.0-4f94c5" alt="Version 1.0.0">
+  <img src="https://img.shields.io/badge/version-1.0.1-4f94c5" alt="Version 1.0.1">
   <img src="https://img.shields.io/badge/VS%20Code-1.90%2B-2d62a0" alt="VS Code 1.90 or newer">
   <img src="https://img.shields.io/badge/license-Apache--2.0-2f9e6b" alt="Apache-2.0 license">
 </p>

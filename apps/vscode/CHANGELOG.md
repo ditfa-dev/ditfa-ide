@@ -5,6 +5,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.0.1] — 2026-12-05
+
+### Fixed
+
+- **Settings and the model menu load again for signed-in accounts.** Ditfa's plans now bill by tokens, and the account page no longer sends credit counts; the extension still read them, so Settings showed "Cannot read properties of undefined (reading 'used')" and the Ditfa model list stayed empty. The profile is now read field by field, so a missing part shows as empty instead of breaking the page.
+- **Settings no longer asks the server again and again while it is open.** Reading the profile counted as a change, which made the page read the profile again, several times a second. Now only a real change refreshes it.
+
+### Changed
+
+- **Usage shows as a share left.** The account page and the account button show how much of your plan's usage is left ("73% left") and how long the window takes to refill, instead of credit counts.
+- **Voice mode moved to the message box.** With nothing typed, the round button at the bottom right starts voice mode; type a character or attach a file and it turns back into Send. The voice button at the top of the panel is gone.
+
 ## [1.0.0] — 2026-12-05
 
 ### Added
