@@ -1896,6 +1896,14 @@ button.primary.large {
   background: var(--fg);
   color: var(--bg);
 }
+/* Empty composer: the same round button opens voice mode, light on dark like a phone's voice button. */
+.round.send.voice {
+  background: var(--fg);
+  color: var(--bg);
+}
+.round.send.voice.unavailable {
+  opacity: 0.55;
+}
 .round.send:disabled {
   opacity: 0.45;
 }
@@ -2066,28 +2074,6 @@ button.primary.large {
 }
 
 /* ─── Voice mode: the header button and the full-panel conversation ─── */
-.voice-launch {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--fg);
-  color: var(--bg);
-  transition: transform 0.12s, opacity 0.12s;
-}
-.voice-launch .icon {
-  width: 14px;
-  height: 14px;
-}
-.voice-launch:hover {
-  transform: scale(1.06);
-}
-.voice-launch.unavailable {
-  opacity: 0.55;
-}
 .voice-bar.error .voice-text {
   color: var(--danger);
 }

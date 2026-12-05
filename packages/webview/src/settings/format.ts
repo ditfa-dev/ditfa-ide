@@ -44,6 +44,21 @@ export function meter(used: number, limit: number | null): Meter {
   };
 }
 
+/** A plan's usage as a share left (`used` of 100): "73% left", with the same tones as a counted meter. */
+export function shareMeter(used: number, limit: number | null, windowHours?: number): Meter {
+  if (limit === null) return { percent: 0, tone: "unlimited", value: "Unlimited", detail: "No usage limit on your plan" };
+  const spent = Math.min(100, Math.max(0, Math.round(finite(used))));
+  const left = 100 - spent;
+  const refill = windowHours ? `Refills over ${windowHours >= 48 ? `${Math.round(windowHours / 24)} days` : `${windowHours} hours`}` : "";
+  if (left <= 0) return { percent: 100, tone: "over", value: "0% left", detail: refill ? `Limit reached. ${refill}` : "Limit reached" };
+  return {
+    percent: spent,
+    tone: spent / 100 >= NEAR_LIMIT ? "near" : "ok",
+    value: `${left}% left`,
+    detail: refill || `${left}% of your plan's usage left`,
+  };
+}
+
 /** 1240 -> "1,240"; past a million, "1.2M". */
 export function formatCount(value: number): string {
   const count = Math.round(finite(value));

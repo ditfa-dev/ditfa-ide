@@ -91,6 +91,19 @@ describe("rendering", () => {
     expect(renderSection(context(snapshot({ upgrade: null })), "account")).not.toContain('data-link="upgrade"');
   });
 
+  it("shows a token-billed plan's usage as a share left, never as counts", () => {
+    const usage = { credits: { used: 27, limit: 100, unit: "percent" as const, windowHours: 5 }, quotas: [] };
+    const html = renderSection(context(snapshot({ usage })), "account");
+    expect(html).toContain(">Usage</div>");
+    expect(html).toContain("73% left");
+    expect(html).toContain("Refills over 5 hours");
+    expect(html).not.toContain("27 / 100");
+    const low = renderSection(context(snapshot({ usage: { ...usage, credits: { ...usage.credits, used: 95 } } })), "account");
+    expect(low).toContain("You&#39;re running low on usage");
+    const unlimited = renderSection(context(snapshot({ usage: { credits: { used: 0, limit: null, unit: "percent" as const }, quotas: [] } })), "account");
+    expect(unlimited).toContain("No usage limit on your plan");
+  });
+
   it("tells near, over and unlimited usage apart in text, not only in color", () => {
     const usage = {
       credits: { used: 450, limit: 500 },

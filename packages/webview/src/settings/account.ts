@@ -10,7 +10,7 @@ import { icons } from "@ditfa-ide/webview/icons";
 import { escapeHtml } from "@ditfa-ide/webview/markdown";
 import { markSvg } from "@ditfa-ide/webview/mark";
 import { button, chip, data, row } from "./controls";
-import { formatDate, meter, type Meter } from "./format";
+import { formatDate, meter, shareMeter, type Meter } from "./format";
 import { settingsIcons } from "./icons";
 import type { Group, Row, ViewContext } from "./view";
 
@@ -127,13 +127,19 @@ function planBadge(plan: SettingsPlan | null): string {
   return plan ? chip(`${plan.label} plan`, { tone: plan.isPaid ? "brand" : "muted" }) : "";
 }
 
+function creditMeter(usage: SettingsUsage) {
+  return usage.credits.unit === "percent"
+    ? shareMeter(usage.credits.used, usage.credits.limit, usage.credits.windowHours)
+    : meter(usage.credits.used, usage.credits.limit);
+}
+
 function usageRow(usage: SettingsUsage, now: number): Row {
-  const credits = meter(usage.credits.used, usage.credits.limit);
+  const credits = creditMeter(usage);
   const resets = usage.credits.periodEnd ? `Resets ${formatDate(usage.credits.periodEnd, now)}` : "";
   const quotas = usage.quotas.map((quota, index) => quotaItem(quota, index)).join("");
   const html =
     `<div class="card usage">` +
-    `<div class="usage-head"><div><div class="usage-title" id="usage-credits-label">Credits</div>` +
+    `<div class="usage-head"><div><div class="usage-title" id="usage-credits-label">${usage.credits.unit === "percent" ? "Usage" : "Credits"}</div>` +
     `${resets ? `<div class="usage-sub">${esc(resets)}</div>` : ""}</div>` +
     `<div class="usage-figure">${esc(credits.value)}</div></div>` +
     `${meterBar("usage-credits", credits, usage.credits.used, usage.credits.limit)}` +
@@ -173,12 +179,12 @@ export function meterBar(id: string, measured: Meter, used: number, limit: numbe
 }
 
 function upgradeRow(offer: UpgradeOffer, usage: SettingsUsage | null): Row {
-  const credits = usage ? meter(usage.credits.used, usage.credits.limit) : null;
+  const credits = usage ? creditMeter(usage) : null;
   const title =
     credits?.tone === "over"
-      ? "You're out of credits"
+      ? `You're out of ${usage?.credits.unit === "percent" ? "usage" : "credits"}`
       : credits?.tone === "near"
-        ? "You're running low on credits"
+        ? `You're running low on ${usage?.credits.unit === "percent" ? "usage" : "credits"}`
         : `Get more with ${offer.nextPlan}`;
   const lead =
     credits?.tone === "over" || credits?.tone === "near"

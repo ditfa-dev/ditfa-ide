@@ -40,6 +40,13 @@ export interface CreditUsage {
   limit: number | null;
   /** Unix ms when the credits reset. */
   periodEnd?: number;
+  /**
+   * `percent`: `used` and `limit` are a share of the plan's usage (limit 100), shown as "73% left" rather than as
+   * counts. Plans bill tokens, so there is no count to show.
+   */
+  unit?: "percent";
+  /** Hours of the rolling window the share is measured over; usage older than that refills. */
+  windowHours?: number;
 }
 
 export interface QuotaUsage {
