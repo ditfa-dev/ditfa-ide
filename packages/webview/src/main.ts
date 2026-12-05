@@ -859,6 +859,8 @@ function renderContext(): RenderContext {
 let reading: { entryId: string; status: "loading" | "playing"; queued: number; sent: boolean } | null = null;
 
 function startReading(entryId: string): void {
+  // Dictation and voice mode have the microphone and the speaker: reading waits until they end.
+  if (voice.active) return;
   stopReading();
   // Inside the click, so the panel may play audio.
   voiceIo.unlock();
