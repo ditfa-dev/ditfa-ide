@@ -51,7 +51,12 @@ interface EntryBase {
   at: number;
   /** The turn this entry belongs to, once the server has assigned one. */
   turnId?: string | null;
+  /** What the thread had consumed when this entry first appeared; the gap to the next one is its cost. */
+  spentAt?: UsageMark;
 }
+
+/** Tokens a thread has consumed: input (cached included), cached input, output. */
+export type UsageMark = [input: number, cachedInput: number, output: number];
 
 export interface UserEntry extends EntryBase {
   kind: "user";
@@ -119,6 +124,10 @@ export interface TurnStatsEntry extends EntryBase {
   model: string | null;
   tokens: number;
   durationMs: number | null;
+  /** How the turn ended. Absent on entries saved before 1.0, which were all completed. */
+  status?: "completed" | "interrupted" | "failed";
+  /** What the turn itself consumed, split the way prices are. */
+  spent?: UsageMark;
 }
 
 export interface NoticeEntry extends EntryBase {
@@ -337,6 +346,26 @@ export interface TokenUsageView {
   total: number;
   contextWindow: number | null;
   percentUsed: number | null;
+  /** `total`, split the way prices are. */
+  mark?: UsageMark;
+}
+
+/** USD per million tokens. */
+export interface ModelPrice {
+  input: number;
+  output: number;
+  /** Defaults to a tenth of `input`. */
+  cachedInput?: number;
+}
+
+/** What a folded stretch of work and a finished turn say about themselves. */
+export interface ActivityMeta {
+  time: boolean;
+  tokens: boolean;
+  /** An estimate from public API prices; never what a plan actually bills. */
+  cost: boolean;
+  /** The user's own prices by model id, ahead of the built-in table. */
+  prices: Record<string, ModelPrice>;
 }
 
 export type ApprovalRequest =
@@ -549,6 +578,7 @@ export interface SessionState {
   turnActive: boolean;
   approvals: ApprovalRequest[];
   showReasoning: boolean;
+  activityMeta: ActivityMeta;
   queue: QueuedMessage[];
   /** The queue stopped after an error or a Stop, and waits for Resume. */
   queuePaused: boolean;
@@ -653,6 +683,7 @@ export type HostMessage =
   | { type: "header"; header: SessionHeader }
   | { type: "plan"; plan: PlanStep[]; explanation: string | null }
   | { type: "tokenUsage"; usage: TokenUsageView | null }
+  | { type: "activityMeta"; meta: ActivityMeta }
   | { type: "turnActive"; active: boolean }
   | { type: "approvals"; approvals: ApprovalRequest[] }
   /** `dictation` text goes in at the cursor, spaced like typed words, instead of as a new paragraph. */

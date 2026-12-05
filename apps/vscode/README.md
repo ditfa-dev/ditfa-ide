@@ -20,8 +20,10 @@ For VS Code and editors built on it, such as Cursor, Windsurf, and VSCodium.
 - **Plan mode the agent cannot talk its way out of.** Read-only is enforced by the engine's sandbox, not by a prompt.
 - **Survives everything.** Conversations come back after a reload, with their commands and diffs. If the engine crashes it restarts and resumes. Stop always stops: a turn that ignores it loses its engine.
 - **Keep typing while it works.** Messages sent during a turn wait in a queue above the input; send one now, edit it, or steer the running turn with <kbd>Cmd/Ctrl</kbd>+<kbd>Enter</kbd>. You get a notification when it is done.
-- **Light on your machine.** The panel is under 110 KB of script with no framework, streaming is batched, long threads render only what is on screen, and the engine starts when you open the panel, not with the editor.
-- **No surprises on cost.** A context meter, tokens and the real model under every turn, and an optional hard limit per turn. An agent stuck repeating a command is stopped.
+- **Light on your machine.** The panel is under 180 KB of script with no framework, streaming is batched, long threads render only what is on screen, and the engine starts when you open the panel, not with the editor.
+- **Watch it work, one line at a time.** A live task list ticks off each step. Commands, edits and searches fold into one line per stretch ("Ran 2 commands, edited 3 files +40 −12") that opens to show every command and diff, with each model maker's own logo beside the model.
+- **Every turn ends with a summary.** Done, stopped or stopped by an error, what it changed and how many tasks are left, with Continue one click away.
+- **No surprises on cost.** A context meter, the real model under every turn, and an optional hard limit per turn. Each stretch of work can show its time, its tokens and an estimated cost from the model's public price (time only, unless you turn the others on), and you can set your own prices. An agent stuck repeating a command is stopped.
 
 ---
 

@@ -1,5 +1,6 @@
 import {
   MAX_DISABLED_LANGUAGES,
+  cleanPrices,
   actionKey,
   MAX_ROUNDTABLE_PARTICIPANTS,
   SETTING_RANGES,
@@ -108,6 +109,10 @@ const CHECKS: { [K in SettingKey]: Check<SettingValue<K>> } = {
   "agent.maxTokensPerTurn": whole("agent.maxTokensPerTurn"),
   "agent.attachActiveFile": flag,
   "agent.showReasoning": flag,
+  "agent.showStepTime": flag,
+  "agent.showStepTokens": flag,
+  "agent.showStepCost": flag,
+  "agent.stepPrices": (value) => cleanPrices(value, true),
   "agent.queueBehavior": oneOf("queue", "steer"),
   "agent.notifyOnComplete": oneOf("always", "unfocused", "never"),
   "agent.sound": flag,

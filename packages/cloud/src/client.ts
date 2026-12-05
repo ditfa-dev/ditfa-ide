@@ -1,6 +1,7 @@
 import { fetchProfile, type CloudProfile } from "./account";
 import { revokeSignIn } from "./auth";
 import { DitfaApiError, HttpClient, type HttpOptions } from "./http";
+import { streamChat, type LlmRequest, type LlmResult } from "./llm";
 import { fetchApiModels, fetchCatalog, fetchMediaModels, type CloudCatalog, type ModelType } from "./models";
 import { fetchVoiceConfig, synthesize, transcribe, voiceSocketUrl, type VoiceConfig } from "./voice";
 
@@ -57,6 +58,28 @@ export class DitfaCloud {
 
   voiceSocketUrl(socketPath?: string | null): string {
     return voiceSocketUrl(this.http.webUrl, socketPath ?? undefined);
+  }
+
+  /**
+   * One short model call of the editor's own (Fix with Ditfa), signed with the session rather than an API key, so
+   * every signed-in account has it: the server answers with a model the plan includes and charges the account's
+   * usage (`/api/ide/assist`). `model` is the one the chat uses; the server falls back when the plan lacks it.
+   */
+  assist(
+    model: string,
+    request: LlmRequest,
+    signal: AbortSignal,
+    onDelta: (text: string) => void = () => undefined,
+  ): Promise<LlmResult> {
+    return this.authed((token) =>
+      streamChat(
+        { kind: "openai-compatible", baseUrl: this.http.url("/api/ide/assist"), apiKey: token, model },
+        request,
+        signal,
+        onDelta,
+        this.options.fetch,
+      ),
+    );
   }
 
   /** The token for a caller that must pass it on itself (the voice socket's `hello`). */

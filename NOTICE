@@ -7,3 +7,8 @@ licensed under the Apache License 2.0.
 
 OpenAI Codex
 Copyright 2025 OpenAI
+
+The maker and provider marks in packages/webview/src/brandData.ts come from
+@lobehub/icons-static-svg 1.107.0 (https://github.com/lobehub/lobe-icons), MIT License,
+Copyright (c) 2023 LobeHub, by scripts/gen-brand-marks.mjs. The marks themselves are
+trademarks of their owners.

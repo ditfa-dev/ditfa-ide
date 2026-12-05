@@ -152,6 +152,16 @@ describe("updates", () => {
     });
   });
 
+  it("takes a price table only when every row is a price", () => {
+    expect(update("agent.stepPrices", { "My-Model": { input: 3, output: 15, note: 1 } })).toEqual({
+      ok: true,
+      message: { type: "update", key: "agent.stepPrices", value: { "my-model": { input: 3, output: 15 } } },
+    });
+    expectRefused(update("agent.stepPrices", { "my-model": { input: "3", output: 15 } }), "string price");
+    expectRefused(update("agent.stepPrices", { "my model": { input: 3, output: 15 } }), "bad id");
+    expectRefused(update("agent.stepPrices", null), "null");
+  });
+
   it("refuses an update that arrives before any snapshot", () => {
     expectRefused(parse({ type: "update", key: "agent.sound", value: true }, null), "no snapshot");
   });

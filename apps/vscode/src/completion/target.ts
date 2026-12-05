@@ -18,6 +18,8 @@ export interface TargetDeps {
   env: Record<string, string | undefined>;
   /** Model ids a local server offers; empty when it is not running. */
   localModels(baseUrl: string): Promise<string[]>;
+  /** What the target is for, named in the messages ("Tab autocomplete" unless said). */
+  feature?: string;
 }
 
 export type TargetFailure = "noProvider" | "unknownProvider" | "noKey" | "noModel" | "notRunning";
@@ -41,9 +43,10 @@ export function pickLocalModel(models: string[]): string | null {
 }
 
 export async function resolveTarget(deps: TargetDeps): Promise<TargetResult> {
+  const feature = deps.feature ?? "Tab autocomplete";
   const id = deps.preferences.provider || deps.chatProvider;
   if (!id) {
-    return { ok: false, reason: "noProvider", provider: null, message: "Choose a provider for Tab autocomplete." };
+    return { ok: false, reason: "noProvider", provider: null, message: `Choose a provider for ${feature}.` };
   }
   const provider = deps.providers.find((candidate) => candidate.id === id) ?? null;
   if (!provider?.baseUrl) {
@@ -51,7 +54,7 @@ export async function resolveTarget(deps: TargetDeps): Promise<TargetResult> {
       ok: false,
       reason: "unknownProvider",
       provider,
-      message: `Tab autocomplete does not know where to reach "${id}".`,
+      message: `${feature} does not know where to reach "${id}".`,
     };
   }
 
@@ -61,7 +64,7 @@ export async function resolveTarget(deps: TargetDeps): Promise<TargetResult> {
     const name = keyName(provider);
     apiKey = (await deps.storedKey(name)) || deps.env[name] || undefined;
     if (!apiKey) {
-      return { ok: false, reason: "noKey", provider, message: `Tab autocomplete needs a ${provider.name} API key.` };
+      return { ok: false, reason: "noKey", provider, message: `${feature} needs a ${provider.name} API key.` };
     }
   }
 
@@ -80,7 +83,7 @@ export async function resolveTarget(deps: TargetDeps): Promise<TargetResult> {
   }
   model ||= deps.chatModel;
   if (!model) {
-    return { ok: false, reason: "noModel", provider, message: "Choose a fast model for Tab autocomplete." };
+    return { ok: false, reason: "noModel", provider, message: `Choose a fast model for ${feature}.` };
   }
 
   return {

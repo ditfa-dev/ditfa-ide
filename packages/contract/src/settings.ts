@@ -7,7 +7,7 @@
  * a snapshot field, the limits on numbers, and what a valid MCP server is.
  */
 
-import type { ChatMode, ConnectionState, PermissionLevel } from "./index";
+import type { ChatMode, ConnectionState, ModelPrice, PermissionLevel } from "./index";
 
 /** How Ditfa reaches models right now: a Ditfa account, the user's own key, or a local server. */
 export type AccountSource = "ditfa" | "apiKey" | "local";
@@ -158,6 +158,13 @@ export interface AgentSettings {
   maxTokensPerTurn: number;
   attachActiveFile: boolean;
   showReasoning: boolean;
+  /** What a folded stretch of work shows beside its summary. Only the time is on at first. */
+  showStepTime: boolean;
+  showStepTokens: boolean;
+  /** An estimate from public API prices. */
+  showStepCost: boolean;
+  /** The user's own prices for the estimate, USD per million tokens, by lower-case model id. */
+  stepPrices: Record<string, ModelPrice>;
   /** What a message sent mid-turn does: wait for the turn to end, or join it. */
   queueBehavior: QueueBehavior;
   notifyOnComplete: NotifyOnComplete;
@@ -396,6 +403,50 @@ export const SETTING_RANGES: Readonly<Record<NumberSettingKey, { min: number; ma
 
 export const MAX_ROUNDTABLE_PARTICIPANTS = 8;
 export const MAX_DISABLED_LANGUAGES = 200;
+export const MAX_STEP_PRICES = 100;
+/** USD per million tokens; no model costs more than this, so a bigger figure is a typo. */
+export const MAX_TOKEN_PRICE = 10_000;
+
+/** A model id as providers write them: `gpt-5.5`, `anthropic/claude-opus-5-5`, `qwen3:32b`. */
+export function isPriceModelId(value: string): boolean {
+  return /^[A-Za-z0-9][\w./:@+-]{0,127}$/.test(value);
+}
+
+function isAmount(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= MAX_TOKEN_PRICE;
+}
+
+/**
+ * A price table rebuilt from what passed: ids lower-cased, unknown fields dropped. With `strict`
+ * one bad row refuses the whole table (a message from the panel); without it, bad rows are
+ * skipped (a hand-edited settings file).
+ */
+export function cleanPrices(value: unknown, strict = false): Record<string, ModelPrice> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return strict ? undefined : {};
+  const rows = Object.entries(value as Record<string, unknown>);
+  if (strict && rows.length > MAX_STEP_PRICES) return undefined;
+  const prices: Record<string, ModelPrice> = {};
+  for (const [model, raw] of rows) {
+    const price = raw as Partial<ModelPrice> | null;
+    const ok =
+      isPriceModelId(model) &&
+      !!price &&
+      typeof price === "object" &&
+      isAmount(price.input) &&
+      isAmount(price.output) &&
+      (price.cachedInput === undefined || isAmount(price.cachedInput));
+    if (!ok) {
+      if (strict) return undefined;
+      continue;
+    }
+    prices[model.toLowerCase()] = {
+      input: price.input as number,
+      output: price.output as number,
+      ...(price.cachedInput !== undefined ? { cachedInput: price.cachedInput } : {}),
+    };
+  }
+  return prices;
+}
 
 /** VS Code language ids: `typescript`, `git-commit`, `cpp`, `objective-c`. */
 export function isLanguageId(value: string): boolean {

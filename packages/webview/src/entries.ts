@@ -6,9 +6,11 @@ import type {
   CommandEntry,
   FileChangeEntry,
   FileChangeSummary,
+  PlanStep,
+  TurnStatsEntry,
 } from "@ditfa-ide/contract";
 import { icons } from "./icons";
-import { escapeHtml, formatTokens, renderMarkdown, stripAnsi, token, whole } from "./markdown";
+import { escapeHtml, renderMarkdown, stripAnsi, token, whole } from "./markdown";
 import { cardTree, newCardState, renderEl } from "./roundtableView";
 
 /**
@@ -24,6 +26,23 @@ export interface RenderContext {
   turnActive: boolean;
   /** The user message being edited in place, if any. */
   editing?: string | null;
+  /** What a finished turn's card says about itself. */
+  turnCard?: (entry: TurnStatsEntry) => TurnCardInfo;
+}
+
+export interface TurnCardInfo {
+  /** Time, tokens and cost, as the settings ask. */
+  meta: string[];
+  files: number;
+  additions: number;
+  deletions: number;
+  /** Plan steps not done yet, for the latest turn only. */
+  left: number;
+  /** The turn ended on an error card, which carries its own Try again. */
+  retryable?: boolean;
+  /** A turn the user never started (the engine compacting the context, say): no card. */
+  hidden?: boolean;
+  latest: boolean;
 }
 
 /** Copy, Edit and Back under a user message; Copy and Retry under an answer. Between turns only. */
@@ -106,9 +125,10 @@ export function renderEntry(entry: ChatEntry, ctx: RenderContext): string | null
 
     case "fileChange": {
       const totals = sumChanges(entry.changes);
+      const bare = entry.status === "applied";
       return `
-        <div class="tool-card patch-${token(entry.status)}">
-          <div class="tool-head">
+        <div class="tool-card patch-${token(entry.status)}${bare ? " bare" : ""}">
+          <div class="tool-head"${bare ? " hidden" : ""}>
             <span class="tool-icon">${icons.file}</span>
             <span class="tool-title">${entry.changes.length} file${entry.changes.length === 1 ? "" : "s"}</span>
             <span class="diffstat">${diffStat(totals.additions, totals.deletions)}</span>
@@ -122,14 +142,21 @@ export function renderEntry(entry: ChatEntry, ctx: RenderContext): string | null
         </div>`;
     }
 
-    case "toolCall":
-      return `
-        <div class="tool-line status-${token(entry.status)}">
-          <span class="tool-icon">${icons.tool}</span>
+    case "toolCall": {
+      const open = entry.status === "failed" ? !ctx.expanded.has(entry.id) : ctx.expanded.has(entry.id);
+      const status = entry.status === "running" ? "running" : entry.status === "failed" ? "failed" : entry.durationMs ? formatDuration(entry.durationMs) : "";
+      const head = `
+          <span class="tool-icon">${entry.status === "running" ? spinner() : icons.tool}</span>
           <span class="tool-title">${escapeHtml(entry.title)}</span>
-          <span class="tool-status">${entry.status === "running" ? "running" : entry.status === "failed" ? "failed" : entry.durationMs ? formatDuration(entry.durationMs) : ""}</span>
-        </div>
-        ${entry.detail ? `<pre class="tool-output">${escapeHtml(entry.detail)}</pre>` : ""}`;
+          <span class="tool-status">${status}</span>
+          ${entry.detail ? `<span class="caret${open ? " open" : ""}">${icons.caret}</span>` : ""}`;
+      return entry.detail
+        ? `<div class="tool-card status-${token(entry.status)}">
+            <button class="tool-head" type="button" data-toggle="${escapeHtml(entry.id)}" aria-expanded="${open}">${head}</button>
+            ${open ? `<pre class="tool-output">${escapeHtml(entry.detail)}</pre>` : ""}
+          </div>`
+        : `<div class="tool-line status-${token(entry.status)}">${head}</div>`;
+    }
 
     case "webSearch":
       return `
@@ -144,13 +171,8 @@ export function renderEntry(entry: ChatEntry, ctx: RenderContext): string | null
       return `<div class="plan-doc"><div class="plan-doc-head">${icons.plan}<span>Plan</span></div><div class="markdown" dir="auto">${rendered.html}</div>${ctx.turnActive ? "" : planActions(entry.id)}</div>`;
     }
 
-    case "turnStats": {
-      const parts = [entry.model, `${formatTokens(entry.tokens)} tokens`];
-      if (entry.durationMs) {
-        parts.push(formatDuration(entry.durationMs));
-      }
-      return `<div class="turn-stats">${parts.filter(Boolean).map((part) => escapeHtml(String(part))).join(" · ")}</div>`;
-    }
+    case "turnStats":
+      return renderTurnCard(entry, ctx);
 
     case "notice":
       return `<div class="notice notice-${token(entry.tone)}">${escapeHtml(entry.text)}</div>`;
@@ -167,7 +189,7 @@ export function renderEntry(entry: ChatEntry, ctx: RenderContext): string | null
       const action = entry.action ? ERROR_ACTIONS[entry.action] : null;
       return `
         <div class="error-card${entry.retrying ? " retrying" : ""}">
-          <div class="error-title">${entry.retrying ? `${escapeHtml(entry.message)}` : escapeHtml(entry.message)}</div>
+          <div class="error-title">${escapeHtml(entry.message)}</div>
           ${entry.details ? `<pre class="error-details">${escapeHtml(entry.details)}</pre>` : ""}
           ${action ? `<button type="button" class="ghost-button" data-error-action="${token(entry.action)}">${action}</button>` : ""}
         </div>`;
@@ -190,10 +212,12 @@ function renderCommand(entry: CommandEntry, ctx: RenderContext): string {
   return `
     <div class="tool-card command status-${failed ? "failed" : token(entry.status)}">
       <button class="tool-head" type="button" ${hasOutput ? `data-toggle-inverse="${failed ? "1" : ""}" data-toggle="${escapeHtml(entry.id)}"` : ""} aria-expanded="${open}">
-        <span class="tool-icon">${icons.terminal}</span>
+        <span class="tool-icon">${entry.status === "running" ? spinner() : icons.terminal}</span>
         <span class="tool-title" title="${escapeHtml(entry.command)}">${entry.summary ? escapeHtml(entry.summary) : `<code>${escapeHtml(entry.command)}</code>`}</span>
         <span class="tool-status">${commandStatusLabel(entry)}</span>
+        ${hasOutput ? `<span class="caret${open ? " open" : ""}">${icons.caret}</span>` : ""}
       </button>
+      ${open && entry.summary ? `<pre class="tool-command">$ ${escapeHtml(entry.command)}</pre>` : ""}
       ${open && hasOutput ? `<pre class="tool-output">${escapeHtml(tailLines(output, 400))}</pre>` : ""}
     </div>`;
 }
@@ -203,10 +227,10 @@ export function commandOutputHtml(entry: CommandEntry): string {
 }
 
 export function renderFileRow(entryId: string, change: FileChangeSummary): string {
-  const kindMark = change.kind === "add" ? "A" : change.kind === "delete" ? "D" : "M";
+  const verb = change.kind === "add" ? "Created" : change.kind === "delete" ? "Deleted" : "Updated";
   return `
     <button class="file-row" type="button" data-diff-entry="${escapeHtml(entryId)}" data-diff-path="${escapeHtml(change.path)}" title="${escapeHtml(change.path)}">
-      <span class="file-kind kind-${token(change.kind)}">${kindMark}</span>
+      <span class="file-kind kind-${token(change.kind)}">${verb}</span>
       <span class="file-name">${escapeHtml(change.label)}</span>
       <span class="diffstat">${diffStat(change.additions, change.deletions)}</span>
     </button>`;
@@ -299,6 +323,200 @@ function renderReviewItem(entry: FileChangeEntry, change: FileChangeSummary, ctx
     </div>`;
 }
 
+/** The ring that turns while something runs. */
+export function spinner(): string {
+  return '<svg class="spinner" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="26 38"/></svg>';
+}
+
+/** The task list: a dashed ring for what waits, a turning ring for what runs, a tick for what is done. */
+export function renderPlanList(plan: PlanStep[], explanation: string | null, turnActive: boolean, open: boolean): string {
+  const done = plan.filter((step) => step.status === "completed").length;
+  const current = plan.find((step) => step.status === "in_progress");
+  const finished = done === plan.length;
+  const title = finished ? "All tasks done" : (current?.step ?? "Tasks");
+  const marker = (status: PlanStep["status"]) =>
+    status === "completed"
+      ? `<span class="task-marker done">${icons.check}</span>`
+      : status === "in_progress"
+        ? // The current task is a place, not a wait: a still target. What is loading turns elsewhere, once.
+          `<span class="task-marker now${turnActive ? " active" : ""}"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/>${turnActive ? '<circle cx="8" cy="8" r="2.6" fill="currentColor"/>' : ""}</svg></span>`
+        : '<span class="task-marker wait"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2.6 2.6"/></svg></span>';
+  const label = (status: PlanStep["status"]) =>
+    status === "completed" ? "Done" : status === "in_progress" ? (turnActive ? "In progress" : "Stopped here") : "To do";
+  return `
+    <button class="tasks-head" type="button" data-toggle-plan aria-expanded="${open}">
+      <span class="tasks-title" dir="auto">${open ? "Tasks" : escapeHtml(title)}</span>
+      <span class="tasks-count">${whole(done)} of ${whole(plan.length)}</span>
+      <span class="tasks-bar" aria-hidden="true"><span style="width:${whole(Math.round((done / Math.max(plan.length, 1)) * 100))}%"></span></span>
+      <span class="caret${open ? " open" : ""}">${icons.caret}</span>
+    </button>
+    ${
+      open
+        ? `<ol class="tasks-list">${plan
+            .map(
+              (step) =>
+                `<li class="task task-${token(step.status)}">${marker(step.status)}<span class="task-text" dir="auto">${escapeHtml(step.step)}</span><span class="sr-only">, ${label(step.status)}</span></li>`,
+            )
+            .join("")}</ol>${explanation ? `<div class="tasks-note" dir="auto">${escapeHtml(explanation)}</div>` : ""}`
+        : ""
+    }`;
+}
+
+/** Rows that are the agent's work rather than its words: they fold into one line per stretch. */
+export function isActivity(entry: ChatEntry): boolean {
+  return (
+    entry.kind === "reasoning" ||
+    entry.kind === "command" ||
+    entry.kind === "fileChange" ||
+    entry.kind === "toolCall" ||
+    entry.kind === "webSearch"
+  );
+}
+
+export interface ActivitySummary {
+  text: string;
+  additions: number;
+  deletions: number;
+  running: boolean;
+  failed: boolean;
+  /** Something in it waits for the user, such as an edit that was not applied yet. */
+  waiting: boolean;
+}
+
+const count = (n: number, one: string, many: string) => `${whole(n)} ${n === 1 ? one : many}`;
+
+/** "Ran 2 commands, edited 5 files, created 2 files", with the lines added and removed. */
+export function activitySummary(entries: ChatEntry[]): ActivitySummary {
+  let commands = 0;
+  let tools = 0;
+  let searches = 0;
+  let thoughts = 0;
+  let running = false;
+  let failed = false;
+  let waiting = false;
+  let additions = 0;
+  let deletions = 0;
+  const files = { add: new Set<string>(), update: new Set<string>(), delete: new Set<string>() };
+
+  for (const entry of entries) {
+    switch (entry.kind) {
+      case "command":
+        commands += 1;
+        running ||= entry.status === "running";
+        failed ||= entry.status === "failed" || (entry.exitCode ?? 0) !== 0;
+        break;
+      case "toolCall":
+        tools += 1;
+        running ||= entry.status === "running";
+        failed ||= entry.status === "failed";
+        break;
+      case "webSearch":
+        searches += 1;
+        break;
+      case "reasoning":
+        thoughts += 1;
+        running ||= entry.streaming;
+        break;
+      case "fileChange":
+        failed ||= entry.status === "failed";
+        waiting ||= entry.status === "pending";
+        if (entry.status === "failed" || entry.status === "aborted") break;
+        for (const change of entry.changes) {
+          files[change.kind].add(change.path);
+          additions += change.additions;
+          deletions += change.deletions;
+        }
+        break;
+      default:
+        break;
+    }
+  }
+  // A file made and then edited in the same stretch was created, not both.
+  for (const path of files.add) files.update.delete(path);
+
+  const only = entries.length === 1 ? entries[0] : undefined;
+  let text = "";
+  if (only?.kind === "command") {
+    text = only.summary ?? `${only.status === "running" ? "Running" : "Ran"} ${only.command}`;
+  } else if (only?.kind === "toolCall") {
+    text = only.title;
+  } else if (only?.kind === "webSearch") {
+    text = `Searched the web for “${only.query}”`;
+  } else if (only?.kind === "fileChange" && only.changes.length === 1 && only.changes[0]) {
+    const change = only.changes[0];
+    text = `${change.kind === "add" ? "Created" : change.kind === "delete" ? "Deleted" : "Edited"} ${change.label}`;
+  } else {
+    const parts: string[] = [];
+    if (commands) parts.push(`ran ${count(commands, "command", "commands")}`);
+    if (files.update.size) parts.push(`edited ${count(files.update.size, "file", "files")}`);
+    if (files.add.size) parts.push(`created ${count(files.add.size, "file", "files")}`);
+    if (files.delete.size) parts.push(`deleted ${count(files.delete.size, "file", "files")}`);
+    if (searches) parts.push(searches === 1 ? "searched the web" : `searched the web ${whole(searches)} times`);
+    if (tools) parts.push(`used ${count(tools, "tool", "tools")}`);
+    if (parts.length === 0 && thoughts) parts.push(running ? "thinking" : "thought it through");
+    text = parts.join(", ");
+    text = text.charAt(0).toUpperCase() + text.slice(1);
+  }
+  return { text, additions, deletions, running, failed, waiting };
+}
+
+/**
+ * The one line a stretch of work folds into. It turns only while something in it runs and it is folded: open,
+ * the running row turns instead, and one spinner says it once.
+ */
+export function renderActivityHead(key: string, summary: ActivitySummary, open: boolean, live: boolean, meta: string[] = []): string {
+  const state = summary.failed ? " failed" : live ? " live" : "";
+  return `
+    <button class="activity-head${state}" type="button" data-toggle-group="${escapeHtml(key)}" aria-expanded="${open}">
+      ${summary.running && !open ? `<span class="activity-spin">${spinner()}</span>` : ""}
+      <span class="activity-text" dir="auto">${escapeHtml(summary.text || "Working")}</span>
+      ${summary.additions || summary.deletions ? `<span class="diffstat">${diffStat(summary.additions, summary.deletions)}</span>` : ""}
+      ${meta.length ? `<span class="activity-meta">${meta.map(escapeHtml).join(" · ")}</span>` : ""}
+      ${summary.failed ? '<span class="activity-flag">failed</span>' : summary.waiting ? '<span class="activity-flag wait">waiting</span>' : ""}
+      <span class="caret${open ? " open" : ""}">${icons.caret}</span>
+    </button>`;
+}
+
+/** Where a turn ended: what it did, what it took, what is left, and the next step. */
+function renderTurnCard(entry: TurnStatsEntry, ctx: RenderContext): string {
+  const info: TurnCardInfo = ctx.turnCard?.(entry) ?? {
+    meta: entry.durationMs ? [formatDuration(entry.durationMs)] : [],
+    files: 0,
+    additions: 0,
+    deletions: 0,
+    left: 0,
+    latest: false,
+  };
+  if (info.hidden) return "";
+  const status = entry.status ?? "completed";
+  const title = status === "interrupted" ? "Stopped" : status === "failed" ? "Stopped by an error" : "Done";
+  const icon = status === "completed" ? icons.check : status === "failed" ? icons.warn : icons.stop;
+  const meta = [entry.model, ...info.meta].filter(Boolean).map((part) => escapeHtml(String(part))).join(" · ");
+  const lines: string[] = [];
+  if (info.files) {
+    lines.push(
+      `<span class="turn-end-files">${whole(info.files)} file${info.files === 1 ? "" : "s"} changed <span class="diffstat">${diffStat(info.additions, info.deletions)}</span></span>`,
+    );
+  }
+  if (info.latest && info.left) {
+    lines.push(`<span class="turn-end-left">${whole(info.left)} task${info.left === 1 ? "" : "s"} left</span>`);
+  }
+  const actions: string[] = [];
+  if (info.latest && !ctx.turnActive && (info.left || status !== "completed") && !(status === "failed" && info.retryable)) {
+    actions.push(
+      `<button type="button" class="ghost-button primary-ghost" data-continue="${escapeHtml(info.left ? "Continue with the remaining tasks." : "Continue.")}">Continue</button>`,
+    );
+  }
+  // The latest turn's changes already have Review and Undo in the bar above the composer.
+  if (info.files && entry.turnId && !ctx.turnActive && !info.latest) {
+    actions.push(`<button type="button" class="ghost-button" data-review="${escapeHtml(entry.turnId)}">Review</button>`);
+  }
+  return `<div class="turn-end ${token(status)}${info.latest ? " latest" : ""}">
+    <div class="turn-end-head"><span class="turn-end-icon">${icon}</span><span class="turn-end-title">${title}</span>${meta ? `<span class="turn-end-meta">${meta}</span>` : ""}</div>
+    ${lines.length || actions.length ? `<div class="turn-end-body">${lines.join("")}<span class="turn-end-actions">${actions.join("")}</span></div>` : ""}
+  </div>`;
+}
+
 export function sumChanges(changes: FileChangeSummary[]): { additions: number; deletions: number } {
   return changes.reduce(
     (acc, change) => ({
@@ -310,7 +528,10 @@ export function sumChanges(changes: FileChangeSummary[]): { additions: number; d
 }
 
 export function diffStat(additions: number, deletions: number): string {
-  return `<span class="add">+${whole(additions)}</span> <span class="del">-${whole(deletions)}</span>`;
+  // A side with nothing in it says nothing: a new file is "+27", not "+27 -0".
+  const add = additions || !deletions ? `<span class="add">+${whole(additions)}</span>` : "";
+  const del = deletions ? `<span class="del">−${whole(deletions)}</span>` : "";
+  return [add, del].filter(Boolean).join(" ");
 }
 
 /**
@@ -446,7 +667,8 @@ export function commandStatusLabel(entry: Pick<CommandEntry, "status" | "exitCod
   if (entry.exitCode) {
     return `exit ${whole(entry.exitCode)}`;
   }
-  return entry.durationMs !== null ? formatDuration(entry.durationMs) : "";
+  // A command the engine timed at 0ms reads as broken; say nothing instead.
+  return entry.durationMs ? formatDuration(entry.durationMs) : "";
 }
 
 function patchStatusLabel(status: string): string {

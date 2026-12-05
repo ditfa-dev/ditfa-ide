@@ -1,7 +1,8 @@
 import * as vscode from "vscode";
 
 import type { AskForApproval, ReasoningEffort, SandboxMode, SandboxPolicy } from "@ditfa-ide/protocol";
-import type { ChatMode, PermissionLevel } from "@ditfa-ide/contract";
+import type { ActivityMeta, ChatMode, ModelPrice, PermissionLevel } from "@ditfa-ide/contract";
+import { cleanPrices } from "@ditfa-ide/contract/settings";
 
 export interface DitfaSettings {
   executablePath: string;
@@ -13,6 +14,7 @@ export interface DitfaSettings {
   sandboxMode: SandboxMode;
   allowNetwork: boolean;
   showReasoning: boolean;
+  activityMeta: ActivityMeta;
   attachActiveFile: boolean;
   /** Stop a turn past this many tokens. 0 turns the guard off. */
   maxTokensPerTurn: number;
@@ -31,6 +33,11 @@ const VALID_APPROVALS: readonly string[] = ["untrusted", "on-request", "never"];
 const VALID_SANDBOXES: readonly string[] = ["read-only", "workspace-write", "danger-full-access"];
 const VALID_CHAT_MODES: readonly string[] = ["chat", "plan", "agent"];
 const VALID_NOTIFY: readonly string[] = ["always", "unfocused", "never"];
+
+/** Keeps only the entries of `ditfa.activity.prices` that are usable prices. */
+function readPrices(value: unknown): Record<string, ModelPrice> {
+  return cleanPrices(value) ?? {};
+}
 
 export function readSettings(scope?: vscode.Uri): DitfaSettings {
   const config = vscode.workspace.getConfiguration("ditfa", scope ?? null);
@@ -53,6 +60,12 @@ export function readSettings(scope?: vscode.Uri): DitfaSettings {
     sandboxMode: (VALID_SANDBOXES.includes(sandbox) ? sandbox : "workspace-write") as SandboxMode,
     allowNetwork: config.get<boolean>("allowNetwork", false),
     showReasoning: config.get<boolean>("showReasoning", true),
+    activityMeta: {
+      time: config.get<boolean>("activity.showTime", true),
+      tokens: config.get<boolean>("activity.showTokens", false),
+      cost: config.get<boolean>("activity.showCost", false),
+      prices: readPrices(config.get<unknown>("activity.prices", {})),
+    },
     attachActiveFile: config.get<boolean>("autoContext.activeFile", true),
     maxTokensPerTurn: Math.max(0, config.get<number>("maxTokensPerTurn", 0)),
     env: config.get<Record<string, string>>("env", {}) ?? {},
@@ -65,7 +78,7 @@ export function readSettings(scope?: vscode.Uri): DitfaSettings {
     queueBehavior: config.get<string>("queueBehavior", "queue") === "steer" ? "steer" : "queue",
     notifyOnComplete: (VALID_NOTIFY.includes(notify) ? notify : "unfocused") as DitfaSettings["notifyOnComplete"],
     chime: config.get<boolean>("chime", true),
-    quickFixPreview: config.get<boolean>("quickFix.preview", true),
+    quickFixPreview: config.get<boolean>("quickFix.preview", false),
   };
 }
 

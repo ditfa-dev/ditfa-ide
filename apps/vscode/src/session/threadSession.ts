@@ -21,6 +21,7 @@ import type {
   FileChangeSummary,
   PlanStep,
   TokenUsageView,
+  UsageMark,
   UserEntry,
 } from "@ditfa-ide/contract";
 
@@ -62,6 +63,18 @@ const LOOP_LIMIT = 6;
  * item lands. Ordering is by first appearance, which matches how app-server
  * emits items.
  */
+/**
+ * The panel shows the engine's plan as a task list under the conversation, so the model is asked to
+ * keep one for real work. Without this a model may work for minutes and show the user nothing.
+ * Sent when a thread starts only: the engine ignores it, with a warning, on a thread already running.
+ */
+export const TASK_LIST_INSTRUCTIONS = [
+  "Ditfa Code shows your plan to the user as a live task list while you work.",
+  "For any request that takes more than one step, call update_plan before your first other tool call, with short steps of at most seven words each.",
+  "Keep exactly one step in_progress, mark a step completed as soon as it is done, and change the list when the plan changes.",
+  "Do not repeat the list in your answer. Skip it for a single-step answer or plain conversation.",
+].join(" ");
+
 export class ThreadSession implements vscode.Disposable {
   private readonly entryOrder: string[] = [];
   private readonly entries = new Map<string, ChatEntry>();
@@ -77,6 +90,7 @@ export class ThreadSession implements vscode.Disposable {
   /** Turn ids in the order they ran, so a checkpoint knows how far to roll back. */
   private turnOrder: string[] = [];
   private turnStartTokens = 0;
+  private turnStartMark: UsageMark | undefined;
   private turnModel: string | null = null;
   private retryEntryId: string | null = null;
   /** The last fatal error, so `turn/completed` repeating it does not add a second card. */
@@ -166,6 +180,7 @@ export class ThreadSession implements vscode.Disposable {
     this.reset(this.orderedEntries().filter((entry) => entry.kind === "roundtable"));
     const response = await this.client.request("thread/start", {
       cwd: cwd ?? null,
+      developerInstructions: TASK_LIST_INSTRUCTIONS,
       model: settings.model || null,
       modelProvider: settings.provider || null,
       approvalPolicy: settings.approvalPolicy,
@@ -475,6 +490,7 @@ export class ThreadSession implements vscode.Disposable {
         if (this.lastUserMessage) this.turnInputs.set(notification.params.turn.id, this.lastUserMessage.input);
         this.turnModes.set(notification.params.turn.id, this.pendingMode);
         this.turnStartTokens = this.tokenUsage?.total ?? 0;
+        this.turnStartMark = this.currentMark();
         this.turnModel = this.context?.model ?? null;
         this.lastErrorMessage = null;
         this.commandCounts.clear();
@@ -495,7 +511,11 @@ export class ThreadSession implements vscode.Disposable {
         if (turn.error && turn.error.message !== this.lastErrorMessage) {
           this.pushError(turn.error, turn.id);
         }
-        if (turn.status === "completed" && this.turnTokens > 0) {
+        // A stopped or failed turn gets its footer too: that is when what is left matters most.
+        if (this.turnTokens > 0 || turn.status !== "completed") {
+          const now = this.tokenUsage?.mark;
+          // A thread resumed from an older save has no mark to start from: say nothing rather than its whole total.
+          const from = this.turnStartMark;
           this.upsert({
             id: `stats-${turn.id}`,
             kind: "turnStats",
@@ -504,6 +524,8 @@ export class ThreadSession implements vscode.Disposable {
             model: this.turnModel,
             tokens: this.turnTokens,
             durationMs: turn.durationMs,
+            status: this.lastStatus === "interrupted" || this.lastStatus === "failed" ? this.lastStatus : "completed",
+            ...(now && from ? { spent: [now[0] - from[0], now[1] - from[1], now[2] - from[2]] as UsageMark } : {}),
           });
         }
         this.turnEmitter.fire(false);
@@ -582,6 +604,7 @@ export class ThreadSession implements vscode.Disposable {
           total: usage.total.totalTokens,
           contextWindow: window,
           percentUsed: window && window > 0 ? Math.min(100, (used / window) * 100) : null,
+          mark: [usage.total.inputTokens, usage.total.cachedInputTokens, usage.total.outputTokens],
         };
         this.usageEmitter.fire(this.tokenUsage);
         break;
@@ -714,17 +737,26 @@ export class ThreadSession implements vscode.Disposable {
     this.resetEmitter.fire();
   }
 
-  private insert(entry: ChatEntry): void {
-    if (!this.entries.has(entry.id)) {
+  /** The thread's spending so far: nothing yet in a new thread, unknown in one saved before 1.0. */
+  private currentMark(): UsageMark | undefined {
+    return this.tokenUsage ? this.tokenUsage.mark : [0, 0, 0];
+  }
+
+  private insert(entry: ChatEntry): ChatEntry {
+    const known = this.entries.get(entry.id);
+    if (!known) {
       this.entryOrder.push(entry.id);
     }
-    this.entries.set(entry.id, entry);
+    // Where the thread's spending stood when the entry first appeared; later updates keep it.
+    const spentAt = known?.spentAt ?? entry.spentAt ?? this.currentMark();
+    // The first moment counts for timing too: an item's completion would otherwise move it.
+    const marked = { ...entry, at: known?.at ?? entry.at, ...(spentAt ? { spentAt } : {}) } as ChatEntry;
+    this.entries.set(entry.id, marked);
+    return marked;
   }
 
   private upsert(entry: ChatEntry): void {
-    const stamped = this.stampMode(entry);
-    this.insert(stamped);
-    this.entryEmitter.fire(stamped);
+    this.entryEmitter.fire(this.insert(this.stampMode(entry)));
   }
 
   /** Marks an answer with its turn's mode, so a Plan-mode answer can be saved or carried out. */

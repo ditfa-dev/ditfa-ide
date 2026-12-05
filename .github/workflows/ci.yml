@@ -36,3 +36,33 @@ jobs:
           name: vsix
           path: apps/vscode/*.vsix
           if-no-files-found: error
+
+  engine:
+    # The protocol tests against the real engine: what the panel shows comes from what the binary
+    # actually sends, so a change on either side that breaks the other fails here, not for users.
+    name: Real engine
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Get the latest engine, checked against its published SHA-256
+        run: |
+          set -euo pipefail
+          base=https://github.com/ditfa-dev/ditfa-cli/releases/latest/download
+          archive=ditfa-x86_64-unknown-linux-gnu.tar.gz
+          mkdir -p "$RUNNER_TEMP/engine" && cd "$RUNNER_TEMP/engine"
+          curl -fsSLO "$base/$archive"
+          curl -fsSL "$base/SHA256SUMS" | grep " \*\?$archive\$" | sha256sum -c -
+          tar -xzf "$archive"
+          binary=$(find "$PWD" -type f -name ditfa -perm -u+x | head -n 1)
+          [ -n "$binary" ] || { echo "no ditfa binary in $archive"; exit 1; }
+          "$binary" --version
+          echo "DITFA_E2E_BINARY=$binary" >> "$GITHUB_ENV"
+      - run: pnpm vitest run apps/vscode/tests/e2e

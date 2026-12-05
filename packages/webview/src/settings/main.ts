@@ -24,6 +24,7 @@ import { markSvg } from "@ditfa-ide/webview/mark";
 import { SPINNER } from "./controls";
 import { applyPending, Pending } from "./edits";
 import { parseModelValue } from "./models";
+import { PRICES_FIELD, readPriceForm } from "./preferences";
 import { isSectionId, renderNav, renderResults, renderSection, searchRows } from "./sections";
 import type { McpForm, SectionId, ViewContext } from "./view";
 
@@ -290,6 +291,19 @@ function onClick(event: MouseEvent): void {
     addLanguage();
     return;
   }
+  const removePrice = hit("[data-remove-price]")?.dataset.removePrice;
+  if (removePrice !== undefined) {
+    const prices = { ...(effective()?.agent.stepPrices ?? {}) };
+    delete prices[removePrice];
+    edit("agent.stepPrices", prices);
+    render();
+    focusField(`${PRICES_FIELD}-model`);
+    return;
+  }
+  if (hit("[data-add-price]")) {
+    addPrice();
+    return;
+  }
 
   const keyOpen = hit("[data-key-open]")?.dataset.keyOpen;
   if (keyOpen) {
@@ -507,6 +521,19 @@ function addLanguage(): void {
   focusField(`${LANGUAGES_FIELD}-input`);
 }
 
+function addPrice(): void {
+  const result = readPriceForm((part) => drafts.get(`${PRICES_FIELD}-${part}`) ?? "", effective()?.agent.stepPrices ?? {});
+  if ("problem" in result) {
+    errors.set(PRICES_FIELD, result.problem);
+  } else {
+    errors.delete(PRICES_FIELD);
+    for (const part of ["model", "input", "output", "cached"]) drafts.delete(`${PRICES_FIELD}-${part}`);
+    edit("agent.stepPrices", result.prices);
+  }
+  render();
+  focusField(`${PRICES_FIELD}-model`);
+}
+
 function onInput(event: Event): void {
   const target = event.target;
   if (!(target instanceof HTMLInputElement) || target === search) {
@@ -568,6 +595,9 @@ function onKeydown(event: KeyboardEvent): void {
     if (target.dataset.languageInput !== undefined) {
       event.preventDefault();
       addLanguage();
+    } else if (target.dataset.priceInput !== undefined) {
+      event.preventDefault();
+      addPrice();
     } else if (target.dataset.mcpField) {
       event.preventDefault();
       const action = serverToAdd();

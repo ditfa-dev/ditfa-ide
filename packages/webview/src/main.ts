@@ -10,6 +10,7 @@ import type {
   ModelCatalog,
   ProviderTab,
   ModelChoice,
+  ModelPrice,
   PermissionLevel,
   RoundTableEntry,
   RoundTableMode,
@@ -18,21 +19,32 @@ import type {
   SetupOption,
   SlashCommand,
   ThreadSummary,
+  PlanStep,
+  TurnStatsEntry,
+  UsageMark,
   VoiceView,
   WebviewMessage,
 } from "@ditfa-ide/contract";
 import { motionProblem } from "@ditfa-ide/contract";
 import { MAX_ROUNDTABLE_PARTICIPANTS } from "@ditfa-ide/contract/settings";
+import { brandForModel, brandSvg, modelBadge, providerBadge } from "./brands";
 import {
+  activitySummary,
   commandOutputHtml,
   commandStatusLabel,
   diffStat,
+  formatDuration,
+  isActivity,
+  renderActivityHead,
   renderApproval,
   renderEntry,
+  renderPlanList,
   sumChanges,
   timeAgo,
   type RenderContext,
+  type TurnCardInfo,
 } from "./entries";
+import { metaParts, priceFor, spentBetween } from "./pricing";
 import { icons, sparkle } from "./icons";
 import { escapeHtml, formatTokens, renderMarkdown, token, whole } from "./markdown";
 import { markSvg } from "./mark";
@@ -158,6 +170,7 @@ const state: SessionState = {
   turnActive: false,
   approvals: [],
   showReasoning: true,
+  activityMeta: { time: true, tokens: false, cost: false, prices: {} },
   queue: [],
   queuePaused: false,
 };
@@ -188,6 +201,8 @@ let tableMode: RoundTableMode = "review";
 let parkedSheet: Extract<Popover, { kind: "roundtable" }> | null = null;
 const entriesById = new Map<string, ChatEntry>();
 const expanded = new Set<string>();
+/** Activity groups the user opened or folded by hand, by the id of their first row. */
+const groupOpen = new Map<string, boolean>();
 const codeBlocks = new Map<string, string[]>();
 
 const saved = safeState();
@@ -234,13 +249,14 @@ root.innerHTML = `
   <header class="topbar" id="topbar"></header>
   <main class="scroll" id="scroll">
     <div class="transcript" id="transcript"></div>
+    <div class="tasks" id="plan" hidden></div>
     <div class="working" id="working" hidden></div>
     <div class="approvals" id="approvals"></div>
+    <div class="sr-only" id="announcer" role="status" aria-live="polite" aria-atomic="true"></div>
   </main>
   <button class="jump" id="jump" type="button" hidden>${icons.chevron}<span>Latest</span></button>
   <footer class="footer" id="footer">
     <div class="popover" id="popover" hidden></div>
-    <div class="plan" id="plan" hidden></div>
     <div class="changes" id="changes" hidden></div>
     <div class="banner" id="banner" hidden></div>
     <div class="queue" id="queue" hidden></div>
@@ -322,13 +338,20 @@ function handleMessage(message: HostMessage): void {
       renderEmpty();
       break;
     case "plan":
+      announcePlan(state.plan, message.plan);
       state.plan = message.plan;
       state.planExplanation = message.explanation;
       renderPlan();
+      refreshTurnCards();
       break;
     case "tokenUsage":
       state.tokenUsage = message.usage;
       renderToolbar();
+      break;
+    case "activityMeta":
+      state.activityMeta = message.meta;
+      refreshGroups();
+      refreshTurnCards();
       break;
     case "turnActive":
       setTurnActive(message.active);
@@ -479,7 +502,7 @@ function renderHeader(): void {
   const host = document.getElementById("topbar") as HTMLElement;
   const title = state.header.threadName ?? firstUserText() ?? "New conversation";
   host.innerHTML = `
-    <span class="topbar-mark">${markSvg(state.turnActive ? "ripple" : "none")}</span>
+    <span class="topbar-mark">${markSvg("none")}</span>
     <button class="thread-title" type="button" data-open-history title="Conversations">
       <span>${escapeHtml(title)}</span>${icons.chevron}
     </button>
@@ -503,7 +526,7 @@ function initials(name: string | null, email: string | null): string {
 function accountChip(): string {
   const ditfa = state.header.ditfa;
   if (!ditfa.signedIn) {
-    return `<button class="account-chip signed-out" type="button" data-sign-in title="Sign in to Ditfa">${icons.user}<span>Sign in</span></button>`;
+    return `<button class="account-chip signed-out" type="button" data-sign-in title="Sign in to Ditfa" aria-label="Sign in to Ditfa">${icons.user}<span>Sign in</span></button>`;
   }
   const credits = ditfa.credits;
   const left =
@@ -832,7 +855,100 @@ function renderContext(): RenderContext {
     codeBlocks,
     turnActive: state.turnActive,
     editing,
+    turnCard,
   };
+}
+
+/** The model and provider a turn ran on, for its price. */
+function turnModel(turnId: string | null | undefined): { model: string | null; provider: string | null } {
+  const stats = turnId ? state.entries.find((entry) => entry.kind === "turnStats" && entry.turnId === turnId) : undefined;
+  return {
+    model: (stats?.kind === "turnStats" ? stats.model : null) ?? state.header.model,
+    provider: state.header.provider,
+  };
+}
+
+function priceOf(turnId: string | null | undefined): ModelPrice | null {
+  if (!state.activityMeta.cost) return null;
+  const { model, provider } = turnModel(turnId);
+  return priceFor(model, provider, state.activityMeta.prices);
+}
+
+function turnCard(entry: TurnStatsEntry): TurnCardInfo {
+  const changes = state.entries.flatMap((candidate) =>
+    candidate.kind === "fileChange" && candidate.status === "applied" && candidate.turnId === entry.turnId ? candidate.changes : [],
+  );
+  const totals = sumChanges(changes);
+  const hidden = !shownTurn(entry);
+  let latest = !hidden;
+  for (let index = state.entries.length - 1; index >= 0 && !hidden; index -= 1) {
+    const candidate = state.entries[index];
+    if (candidate?.kind === "turnStats" && shownTurn(candidate)) {
+      latest = candidate.id === entry.id;
+      break;
+    }
+  }
+  const spent: UsageMark | null = entry.spent ?? (entry.tokens ? [entry.tokens, 0, 0] : null);
+  return {
+    meta: metaParts(state.activityMeta, entry.durationMs, spent, entry.spent ? priceOf(entry.turnId) : null, formatDuration),
+    files: new Set(changes.map((change) => change.path)).size,
+    additions: totals.additions,
+    deletions: totals.deletions,
+    // While the next turn runs, the task list is that turn's, not this one's.
+    left: latest && !state.turnActive ? state.plan.filter((step) => step.status !== "completed").length : 0,
+    latest,
+    hidden,
+    retryable: state.entries.some((candidate) => candidate.kind === "error" && Boolean(candidate.action) && candidate.turnId === entry.turnId),
+  };
+}
+
+/** Whether a turn did anything of its own: a user message, or work. A turn that only compacted the context did not. */
+/**
+ * A turn that finished on its own with nothing of the user's in it (a background compaction) gets no
+ * card. A stopped or failed turn always keeps its card: the user's message may not have been tied to
+ * the turn yet when it ended, and the card holds the Continue action.
+ */
+function shownTurn(entry: TurnStatsEntry): boolean {
+  return (entry.status ?? "completed") !== "completed" || userTurn(entry.turnId);
+}
+
+function userTurn(turnId: string | null | undefined): boolean {
+  if (!turnId) return true;
+  return state.entries.some(
+    (candidate) => candidate.turnId === turnId && candidate.kind !== "turnStats" && candidate.kind !== "notice",
+  );
+}
+
+/** Rebuilds the finished-turn cards, which depend on the settings and on the task list. */
+function refreshTurnCards(): void {
+  for (const entry of state.entries) {
+    if (entry.kind !== "turnStats") continue;
+    const node = entryNodes.get(entry.id);
+    const fresh = node ? buildEntry(entry) : null;
+    if (node && fresh) {
+      node.replaceWith(fresh);
+      entryNodes.set(entry.id, fresh);
+    }
+  }
+}
+
+/** Time, tokens and cost of a folded stretch of work: from its first row to whatever came next. */
+function groupMeta(entries: ChatEntry[], live: boolean): string[] {
+  const first = entries[0];
+  const last = entries[entries.length - 1];
+  if (!first || !last || live) return [];
+  const index = state.entries.findIndex((entry) => entry.id === last.id);
+  const next = index >= 0 ? state.entries[index + 1] : undefined;
+  // Only what came next in the same turn closes the stretch; a later turn may be hours away.
+  const after = next && next.turnId === first.turnId ? next : undefined;
+  let durationMs: number | null = after ? after.at - first.at : null;
+  if (durationMs === null || durationMs < 0) {
+    const timed = entries.reduce((sum, entry) => sum + ("durationMs" in entry && entry.durationMs ? entry.durationMs : 0), 0);
+    durationMs = timed || null;
+  }
+  const end = after?.spentAt ?? (next ? undefined : state.tokenUsage?.mark);
+  const spent = spentBetween(first.spentAt, end);
+  return metaParts(state.activityMeta, durationMs, spent, priceOf(first.turnId), formatDuration);
 }
 
 function renderTranscript(): void {
@@ -852,9 +968,10 @@ function renderTranscript(): void {
     const node = card?.node ?? buildEntry(entry);
     if (node) {
       entryNodes.set(entry.id, node);
-      transcript.appendChild(node);
+      placeEntry(node, entry);
     }
   }
+  refreshGroups();
   renderEmpty();
   scrollToBottom();
   syncTables();
@@ -886,6 +1003,86 @@ function renderEmpty(): void {
     <p class="empty-hints"><kbd>@</kbd> files &nbsp;·&nbsp; <kbd>/</kbd> commands and skills</p>
   `;
   transcript.appendChild(node);
+}
+
+/**
+ * A stretch of the agent's work (commands, edits, tool calls, thinking) lives in one group: a line
+ * that says what happened, and the rows themselves underneath. Every row stays its own node, so
+ * running output is still patched in place.
+ */
+function placeEntry(node: HTMLElement, entry: ChatEntry): void {
+  if (!isActivity(entry)) {
+    transcript.appendChild(node);
+    return;
+  }
+  const last = transcript.lastElementChild as HTMLElement | null;
+  let group = last?.classList.contains("activity") ? last : null;
+  if (!group) {
+    group = document.createElement("div");
+    group.className = "activity";
+    group.dataset.group = entry.id;
+    group.innerHTML = '<div class="activity-top"></div><div class="activity-body"></div>';
+    transcript.appendChild(group);
+  }
+  (group.lastElementChild as HTMLElement).appendChild(node);
+}
+
+function groupEntries(group: HTMLElement): ChatEntry[] {
+  const found: ChatEntry[] = [];
+  for (const child of Array.from((group.lastElementChild as HTMLElement).children)) {
+    const entry = entriesById.get((child as HTMLElement).dataset.entryId ?? "");
+    if (entry) found.push(entry);
+  }
+  return found;
+}
+
+/** Redraws a group's line. Open while its work runs or went wrong, folded once it is done; a click overrides both. */
+function refreshGroup(group: HTMLElement | null | undefined): void {
+  if (!group) return;
+  const entries = groupEntries(group);
+  if (entries.length === 0) {
+    group.remove();
+    return;
+  }
+  const key = group.dataset.group ?? "";
+  const summary = activitySummary(entries);
+  const isLast = !group.nextElementSibling;
+  const live = summary.running || (state.turnActive && isLast);
+  const open = groupOpen.get(key) ?? (live || summary.failed || summary.waiting);
+  group.classList.toggle("open", open);
+  // Output streams in many times a second: the line is rewritten only when it says something new,
+  // so its spinner keeps turning and a click or focus on it is never lost.
+  const head = renderActivityHead(key, summary, open, live, groupMeta(entries, live));
+  const top = group.firstElementChild as HTMLElement;
+  if (top.dataset.html !== head) {
+    const focused = top.contains(document.activeElement);
+    top.dataset.html = head;
+    top.innerHTML = head;
+    if (focused) top.querySelector("button")?.focus();
+  }
+  (group.lastElementChild as HTMLElement).hidden = !open;
+  syncWorkingMotion();
+}
+
+/**
+ * One thing turns at a time, where the work is. While a command or tool runs, its own spinner says so and the
+ * "Working" line holds still; while the model thinks or writes, the "Working" sparkle is the only motion.
+ */
+function syncWorkingMotion(): void {
+  const host = document.getElementById("working");
+  if (!host) return;
+  const busyRow = Array.from(transcript.querySelectorAll<HTMLElement>(".spinner")).some((node) => node.getClientRects().length > 0);
+  host.classList.toggle("still", busyRow);
+}
+
+function refreshGroups(): void {
+  for (const group of Array.from(transcript.querySelectorAll<HTMLElement>(".activity"))) {
+    refreshGroup(group);
+  }
+}
+
+function groupOf(node: Element | null | undefined): HTMLElement | null {
+  return node?.closest<HTMLElement>(".activity") ?? null;
 }
 
 function buildEntry(entry: ChatEntry): HTMLElement | null {
@@ -955,25 +1152,33 @@ function upsertEntry(entry: ChatEntry): void {
   } else {
     state.entries.push(entry);
     renderEmpty();
+    if (entry.kind === "turnStats") announceTurnEnd(entry);
   }
 
   const stick = isNearBottom();
   const existingNode = entryNodes.get(entry.id);
+  // The group that was last until now stops being the live one when something follows it.
+  const before = transcript.lastElementChild as HTMLElement | null;
 
   if (existingNode && patchInPlace(existingNode, entry)) {
     // Patched without replacing the row.
+    if (entry.kind === "command") refreshGroup(groupOf(existingNode));
   } else {
     const fresh = buildEntry(entry);
     if (!fresh) {
+      const group = groupOf(existingNode);
       existingNode?.remove();
       entryNodes.delete(entry.id);
+      refreshGroup(group);
     } else {
       if (existingNode) {
         existingNode.replaceWith(fresh);
       } else {
-        transcript.appendChild(fresh);
+        placeEntry(fresh, entry);
       }
       entryNodes.set(entry.id, fresh);
+      refreshGroup(groupOf(fresh));
+      if (before?.classList.contains("activity") && before !== groupOf(fresh)) refreshGroup(before);
       if (entry.kind === "roundtable") syncTables();
     }
   }
@@ -1029,8 +1234,10 @@ function removeEntry(id: string): void {
   if (roundTables.delete(id)) syncTables();
   entriesById.delete(id);
   state.entries = state.entries.filter((entry) => entry.id !== id);
+  const group = groupOf(entryNodes.get(id));
   entryNodes.get(id)?.remove();
   entryNodes.delete(id);
+  refreshGroup(group);
   codeBlocks.delete(id);
 }
 
@@ -1050,16 +1257,57 @@ function rerenderEntry(id: string): void {
   }
 }
 
+/**
+ * A screen reader hears what a sighted user sees at a glance: a turn starting and ending, and a
+ * task ticked off. The transcript itself is not a live region; streamed text would drown everything.
+ */
+function announce(text: string): void {
+  const host = document.getElementById("announcer");
+  if (!host || !text) return;
+  // Clearing first makes the same words announce twice in a row (two turns that both end "Done").
+  host.textContent = "";
+  window.setTimeout(() => {
+    host.textContent = text;
+  }, 60);
+}
+
+function announcePlan(before: PlanStep[], after: PlanStep[]): void {
+  const done = after.filter((step) => step.status === "completed").length;
+  const finished = after.find(
+    (step, index) => step.status === "completed" && before[index]?.step === step.step && before[index]?.status !== "completed",
+  );
+  if (finished) {
+    announce(done === after.length ? `All ${after.length} tasks done.` : `Done: ${finished.step}. ${done} of ${after.length} tasks.`);
+  } else if (before.length === 0 && after.length > 0) {
+    announce(`Task list: ${after.length} tasks.`);
+  }
+}
+
+function announceTurnEnd(entry: TurnStatsEntry): void {
+  const info = turnCard(entry);
+  if (info.hidden) return;
+  const status = entry.status ?? "completed";
+  const parts = [status === "interrupted" ? "Stopped." : status === "failed" ? "Stopped by an error." : "Done."];
+  if (info.files) parts.push(`${info.files} file${info.files === 1 ? "" : "s"} changed.`);
+  const left = state.plan.filter((step) => step.status !== "completed").length;
+  if (left && status !== "completed") parts.push(`${left} task${left === 1 ? "" : "s"} left.`);
+  announce(parts.join(" "));
+}
+
 function setTurnActive(active: boolean): void {
   if (state.turnActive === active) {
     return;
   }
   state.turnActive = active;
+  if (active) announce(state.header.chatMode === "plan" ? "Planning." : state.header.chatMode === "chat" ? "Thinking." : "Working.");
   turnStartedAt = active ? Date.now() : 0;
   renderHeader();
   renderToolbar();
   renderWorking();
   renderChanges();
+  renderPlan();
+  refreshGroups();
+  refreshTurnCards();
   // Message actions (Edit, Back, Retry, plan actions) only exist between turns.
   for (const entry of state.entries) {
     if (entry.kind === "user" || entry.kind === "assistant" || entry.kind === "plan") {
@@ -1085,6 +1333,7 @@ function renderWorking(): void {
   };
   tick();
   workingTimer = window.setInterval(tick, 1000);
+  syncWorkingMotion();
 }
 
 function renderPlan(): void {
@@ -1094,25 +1343,9 @@ function renderPlan(): void {
     host.innerHTML = "";
     return;
   }
-  const done = state.plan.filter((step) => step.status === "completed").length;
-  const current = state.plan.find((step) => step.status === "in_progress");
-  host.innerHTML = `
-    <button class="plan-head" type="button" data-toggle-plan aria-expanded="${planOpen}">
-      <span class="caret${planOpen ? " open" : ""}">${icons.caret}</span>
-      <span class="plan-current">${escapeHtml(current?.step ?? "Plan")}</span>
-      <span class="plan-count">${whole(done)}/${whole(state.plan.length)}</span>
-    </button>
-    ${
-      planOpen
-        ? `<ul class="plan-list">${state.plan
-            .map(
-              (step) =>
-                `<li class="plan-step plan-${token(step.status)}"><span class="plan-marker">${step.status === "completed" ? icons.check : ""}</span><span dir="auto">${escapeHtml(step.step)}</span></li>`,
-            )
-            .join("")}</ul>${state.planExplanation ? `<div class="plan-note" dir="auto">${escapeHtml(state.planExplanation)}</div>` : ""}`
-        : ""
-    }
-  `;
+  const stick = isNearBottom();
+  host.innerHTML = renderPlanList(state.plan, state.planExplanation, state.turnActive, planOpen);
+  if (stick) scrollToBottom();
 }
 
 function latestChanges(): { turnId: string; changes: FileChangeSummary[] } | null {
@@ -1228,16 +1461,18 @@ function renderToolbar(): void {
   const model = document.getElementById("model-button") as HTMLButtonElement;
   const name = header.model ?? header.providerLabel ?? "Model";
   const reasoning = caps?.reasoning && header.reasoningEffort ? ` · ${escapeHtml(header.reasoningEffort)}` : "";
-  model.innerHTML = `<span class="model-name">${escapeHtml(name)}${reasoning}</span>${icons.updown}`;
-  model.title = `${header.providerLabel ?? "Default provider"}: change model`;
+  model.innerHTML = `${header.model ? modelBadge(header.model, header.model, header.provider, "tiny") : ""}<span class="model-name">${escapeHtml(name)}${reasoning}</span>${icons.updown}`;
+  model.title = `${name}${header.providerLabel && header.providerLabel !== name ? ` (${header.providerLabel})` : ""}: change model`;
 
   const ring = document.getElementById("ring") as HTMLButtonElement;
   const usage = state.tokenUsage;
   ring.hidden = !usage || usage.percentUsed === null;
   if (usage && usage.percentUsed !== null) {
     const percent = usage.percentUsed;
-    const circumference = 2 * Math.PI * 6;
-    ring.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" class="ring-track"/><circle cx="8" cy="8" r="6" class="ring-fill${percent > 85 ? " high" : ""}" stroke-dasharray="${whole(circumference * 100) / 100}" stroke-dashoffset="${whole(circumference * (1 - percent / 100) * 100) / 100}"/></svg>`;
+    // A pie inside a thin rim: a fat stroke at half the radius fills the slice from the centre out.
+    const circumference = 2 * Math.PI * 3.2;
+    ring.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" class="ring-track"/><circle cx="8" cy="8" r="3.2" class="ring-fill${percent > 85 ? " high" : ""}" stroke-dasharray="${whole(circumference * 100) / 100}" stroke-dashoffset="${whole(circumference * (1 - percent / 100) * 100) / 100}"/></svg>`;
+    ring.setAttribute("aria-label", `Context ${Math.round(percent)}% full`);
     ring.title = `${Math.round(percent)}% of context (${formatTokens(usage.used)} of ${formatTokens(usage.contextWindow ?? 0)}), ${formatTokens(usage.total)} tokens this conversation. Click to compact.`;
   }
 }
@@ -1310,7 +1545,7 @@ function modelRows(pop: Extract<Popover, { kind: "models" }>): string {
         .map(
           (candidate) => `<button class="provider-tab${candidate.id === viewing ? " on" : ""}" type="button" role="tab"
             aria-selected="${candidate.id === viewing}" data-provider-tab="${escapeHtml(candidate.id)}">
-            <span class="tab-dot${candidate.ready ? " ready" : ""}" aria-hidden="true"></span>${escapeHtml(candidate.label)}
+            ${providerBadge(candidate.id) || ""}<span>${escapeHtml(candidate.label)}</span><span class="tab-dot${candidate.ready ? " ready" : ""}" aria-hidden="true"></span>
           </button>`,
         )
         .join("")}</div>`
@@ -1339,14 +1574,14 @@ function modelRows(pop: Extract<Popover, { kind: "models" }>): string {
       if (model.locked) {
         return `
         <div class="pop-row model-row locked${position === pop.index ? " selected" : ""}">
-          <span class="model-avatar">${icons.lock}</span>
+          ${modelBadge(model.id, model.label, catalog?.provider)}
           <span class="pop-text"><span>${escapeHtml(model.label)}</span><small>${model.requiredPlan ? `Comes with ${escapeHtml(model.requiredPlan.charAt(0).toUpperCase() + model.requiredPlan.slice(1))}` : "Not on your plan"}</small></span>
-          <button class="upgrade-pill" type="button" data-open-upgrade>Upgrade</button>
+          <button class="upgrade-pill" type="button" data-open-upgrade>${icons.lock}<span>Upgrade</span></button>
         </div>`;
       }
       return `
         <button class="pop-row model-row${position === pop.index ? " selected" : ""}${current ? " current" : ""}" type="button" data-model="${escapeHtml(model.id)}">
-          <span class="model-avatar">${escapeHtml(modelInitials(model.label))}</span>
+          ${modelBadge(model.id, model.label, catalog?.provider)}
           <span class="pop-text"><span class="model-title">${escapeHtml(model.label)}${model.capabilities ? capabilityChips(model.capabilities) : ""}</span>${model.description ? `<small>${escapeHtml(model.description)}</small>` : model.label !== model.id ? `<small class="mono">${escapeHtml(model.id)}</small>` : ""}${efforts}</span>
           ${current ? `<span class="pop-check">${icons.check}</span>` : ""}
         </button>`;
@@ -1371,13 +1606,6 @@ function modelRows(pop: Extract<Popover, { kind: "models" }>): string {
     ${switchNote}
     <div class="pop-scroll">${body}${custom}</div>
     ${modelMenuFooter()}`;
-}
-
-/** Two letters for a model's badge: "Claude Sonnet" -> "CS", "gpt-5" -> "G5". */
-function modelInitials(label: string): string {
-  const words = label.replace(/[^A-Za-z0-9 .-]/g, " ").split(/[\s.-]+/).filter(Boolean);
-  const letters = words.slice(0, 2).map((word) => word[0] ?? "");
-  return (letters.join("") || "?").toUpperCase();
 }
 
 function modelMenuFooter(): string {
@@ -1939,6 +2167,12 @@ function onClick(event: MouseEvent): void {
   } else if (hit("[data-remove-skill]")) {
     pendingSkill = null;
     renderAttachments();
+  } else if (hit("[data-toggle-group]")) {
+    const head = hit("[data-toggle-group]") as HTMLElement;
+    const group = groupOf(head);
+    const key = head.dataset.toggleGroup ?? "";
+    groupOpen.set(key, !group?.classList.contains("open"));
+    refreshGroup(group);
   } else if (hit("[data-toggle-plan]")) {
     planOpen = !planOpen;
     renderPlan();
@@ -2058,6 +2292,15 @@ function onDataClick(target: HTMLElement, hit: (selector: string) => HTMLElement
     chooseModel(model, null);
   } else if (pick !== undefined) {
     pickSuggestion(Number(pick));
+  } else if (hit("[data-continue]")) {
+    // Sends the request without losing what the user is typing.
+    const draft = composer.value;
+    composer.value = hit("[data-continue]")?.dataset.continue ?? "Continue.";
+    submit();
+    if (draft.trim()) {
+      composer.value = draft;
+      composer.dispatchEvent(new Event("input"));
+    }
   } else if (starter) {
     composer.value = starter;
     submit();
@@ -2767,6 +3010,12 @@ const TABLE_MODES: { id: RoundTableMode; label: string; icon: string; detail: st
 ];
 
 /** Review and code review compare models, so they need two; a team can be one model working alone. */
+/** A seat's badge at the round table: the maker's mark when the model says whose it is. */
+function seatMark(option: RoundTableOption): string {
+  const brand = brandForModel(option.ref.slice(option.provider.length + 1) || option.ref, option.label, option.provider);
+  return brand ? brandSvg(brand) : escapeHtml(seatInitials(option.label));
+}
+
 function seatsNeeded(mode: RoundTableMode): number {
   return mode === "team" ? 1 : 2;
 }
@@ -2842,7 +3091,7 @@ function roundTableSheet(pop: Extract<Popover, { kind: "roundtable" }>): string 
           const locked = !on && full;
           return `<label class="rt-option${on ? " on" : ""}${locked ? " off" : ""}" style="--seat:${seatColor(option.ref)}">
             <input type="checkbox" data-rt-pick="${escapeHtml(option.ref)}" ${on ? "checked" : ""}${locked ? " disabled" : ""} />
-            <span class="rt-option-avatar" aria-hidden="true">${on ? icons.check : escapeHtml(seatInitials(option.label))}</span>
+            <span class="rt-option-avatar" aria-hidden="true">${on ? icons.check : seatMark(option)}</span>
             <span class="pop-text"><span>${escapeHtml(option.label)}${leader?.ref === option.ref ? ' <span class="rt-badge">Leader</span>' : ""}</span>
               <small>${escapeHtml(option.strengths.length ? option.strengths.slice(0, 3).join(" · ") : option.providerLabel)}</small></span>
           </label>`;

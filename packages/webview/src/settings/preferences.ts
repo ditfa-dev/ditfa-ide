@@ -1,5 +1,8 @@
 import {
   MAX_ROUNDTABLE_PARTICIPANTS,
+  MAX_STEP_PRICES,
+  MAX_TOKEN_PRICE,
+  isPriceModelId,
   SETTING_RANGES,
   readSetting,
   type BooleanSettingKey,
@@ -8,9 +11,17 @@ import {
   type SettingsSnapshot,
   type StringSettingKey,
 } from "@ditfa-ide/contract/settings";
+import type { ModelPrice } from "@ditfa-ide/contract";
 import { icons } from "@ditfa-ide/webview/icons";
 import { escapeHtml } from "@ditfa-ide/webview/markdown";
+import { brandForModel, brandSvg } from "@ditfa-ide/webview/brands";
 import { seatColor, seatInitials } from "@ditfa-ide/webview/roundtableView";
+
+/** A seat's badge in the roster: the maker's mark when the model says whose it is, else its initials. */
+function rosterMark(candidate: { id: string; label: string; provider: string }): string {
+  const brand = brandForModel(candidate.id, candidate.label, candidate.provider);
+  return brand ? brandSvg(brand) : esc(seatInitials(candidate.label));
+}
 import {
   aria,
   button,
@@ -172,6 +183,29 @@ export function agentGroups(ctx: ViewContext): Group[] {
       ],
     },
     {
+      title: "Work summary",
+      rows: [
+        toggleRow(ctx, "agent.showStepTime", "agent-step-time", {
+          label: "Show time",
+          description: "How long each stretch of work and each turn took.",
+          keywords: "duration seconds minutes activity",
+        }),
+        toggleRow(ctx, "agent.showStepTokens", "agent-step-tokens", {
+          label: "Show tokens",
+          description: "How many tokens each stretch of work and each turn used.",
+          keywords: "usage activity",
+        }),
+        toggleRow(ctx, "agent.showStepCost", "agent-step-cost", {
+          label: "Show estimated cost",
+          description:
+            "A rough figure from the model's public API price. It is not a bill: a plan charges credits, and a local model costs nothing.",
+          keywords: "price money dollars usd spend activity",
+        }),
+        // Prices only matter while the estimate is shown.
+        ...(ctx.snapshot.agent.showStepCost ? [pricesRow(ctx)] : []),
+      ],
+    },
+    {
       title: "Notifications",
       rows: [
         choiceRow(
@@ -247,6 +281,58 @@ export function completionGroups(ctx: ViewContext): Group[] {
     },
     { title: "Languages", rows: [languagesRow(ctx)] },
   ];
+}
+
+export const PRICES_FIELD = "agent-prices";
+
+/** A price per million tokens the way people write it: $3, $0.25, $0.075. */
+function money(value: number): string {
+  return `$${Number(value.toPrecision(4)).toString()}`;
+}
+
+/** The user's own prices for the cost estimate, which come before the built-in list. */
+function pricesRow(ctx: ViewContext): Row {
+  const id = PRICES_FIELD;
+  const copy = {
+    label: "Your prices",
+    description:
+      "USD per million tokens, for a model Ditfa has no price for or where yours differs. Cached input is a tenth of input unless you set it.",
+    keywords: "price table cost estimate custom input output cached",
+  };
+  const field = fieldFor(ctx, id, "agent.stepPrices", copy);
+  const prices = Object.entries(ctx.snapshot.agent.stepPrices).sort(([a], [b]) => a.localeCompare(b));
+  const list = prices.length
+    ? `<ul class="price-list" aria-labelledby="${id}-label">${prices
+        .map(
+          ([model, price], index) =>
+            `<li class="price-item"><code class="price-model">${esc(model)}</code>` +
+            `<span class="price-figures">${money(price.input)} in · ${money(price.output)} out` +
+            `${price.cachedInput !== undefined ? ` · ${money(price.cachedInput)} cached` : ""}</span>` +
+            `<button type="button" class="tag-remove"${data({ "remove-price": model, focus: `${id}-remove-${index}` })}` +
+            ` aria-label="Remove your price for ${esc(model)}">${icons.close}</button></li>`,
+        )
+        .join("")}</ul>`
+    : `<p class="muted price-empty">None yet: the estimate uses public list prices.</p>`;
+  const invalid = field.error ? ` aria-invalid="true" aria-describedby="${id}-error"` : "";
+  const draft = (part: string) => esc(ctx.drafts.get(`${id}-${part}`) ?? "");
+  const amount = (part: string, label: string, placeholder: string) =>
+    `<label class="price-amount"><span>${label}</span><input type="number" class="input" min="0" step="any" inputmode="decimal"` +
+    ` placeholder="${placeholder}" value="${draft(part)}"${data({ draft: `${id}-${part}`, focus: `${id}-${part}`, "price-input": "" })}` +
+    ` aria-label="${label} price, USD per million tokens"${invalid} /></label>`;
+  const form =
+    `<div class="price-form">` +
+    `<label class="price-amount price-name"><span>Model id</span><input type="text" class="input mono" placeholder="gpt-5.5" spellcheck="false" autocomplete="off"` +
+    ` value="${draft("model")}"${data({ draft: `${id}-model`, focus: `${id}-model`, "price-input": "" })} aria-label="Model id"${invalid} /></label>` +
+    amount("input", "Input", "3") +
+    amount("output", "Output", "15") +
+    amount("cached", "Cached", "optional") +
+    button("Add", data({ "add-price": "" }), { focus: `${id}-add` }) +
+    `</div>`;
+  return {
+    id,
+    html: row(field, list + form, { stacked: true }),
+    search: words(copy, prices.map(([model]) => model).join(" ")),
+  };
 }
 
 function languagesRow(ctx: ViewContext): Row {
@@ -522,7 +608,7 @@ function participantsRow(ctx: ViewContext): Row {
       const chips = candidate.strengths.map((strength) => `<span class="roster-chip">${esc(strength)}</span>`).join("");
       return (
         `<tr class="${seated ? "on" : ""}${disabled ? " off" : ""}" style="--seat:${seatColor(`${candidate.provider}:${candidate.id}`)}">` +
-        `<td class="roster-model-cell"><div class="roster-model"><span class="roster-avatar" aria-hidden="true">${esc(seatInitials(candidate.label))}</span>` +
+        `<td class="roster-model-cell"><div class="roster-model"><span class="roster-avatar" aria-hidden="true">${rosterMark(candidate)}</span>` +
         `<span class="roster-name" id="${nameId}">${esc(candidate.label)}</span>` +
         `${candidate.id === leader ? '<span class="roster-leader">Leader</span>' : ""}</div></td>` +
         `<td class="roster-provider">${esc(providerName(ctx.snapshot, candidate.provider))}` +
@@ -570,4 +656,27 @@ function leaderRow(ctx: ViewContext): Row {
     html: row(field, select(field, { kind: "choice", key: "roundtable.leader" }, choices, value)),
     search: words(copy),
   };
+}
+
+/**
+ * Reads the "add a price" form: the new table to save, or the one line that says what to fix.
+ * `read` gives the raw text of a form field ("model", "input", "output", "cached").
+ */
+export function readPriceForm(
+  read: (part: string) => string,
+  prices: Record<string, ModelPrice>,
+): { problem: string } | { prices: Record<string, ModelPrice> } {
+  const text = (part: string) => read(part).trim();
+  const model = text("model").toLowerCase();
+  const number = (part: string) => (text(part) === "" ? undefined : Number(text(part)));
+  const input = number("input");
+  const output = number("output");
+  const cached = number("cached");
+  const bad = (value: number | undefined) => value !== undefined && !(Number.isFinite(value) && value >= 0 && value <= MAX_TOKEN_PRICE);
+  if (!model) return { problem: "Enter the model id, as the model menu shows it." };
+  if (!isPriceModelId(model)) return { problem: "Use the model's id, such as gpt-5.5 or anthropic/claude-sonnet-5." };
+  if (input === undefined || output === undefined) return { problem: "Enter both the input and the output price." };
+  if (bad(input) || bad(output) || bad(cached)) return { problem: `Prices are dollars per million tokens, from 0 to ${MAX_TOKEN_PRICE}.` };
+  if (!(model in prices) && Object.keys(prices).length >= MAX_STEP_PRICES) return { problem: `Up to ${MAX_STEP_PRICES} prices can be set.` };
+  return { prices: { ...prices, [model]: { input, output, ...(cached !== undefined ? { cachedInput: cached } : {}) } } };
 }
