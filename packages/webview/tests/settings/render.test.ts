@@ -29,8 +29,9 @@ function hostile(): SettingsSnapshot {
       terminalAccess: "ask",
       terminalBridge: "refused",
       terminalBridgeError: HOSTILE,
+      connectors: [{ id: HOSTILE, name: HOSTILE, status: HOSTILE, toolCount: 1, iconUrl: HOSTILE }],
     },
-    skills: [{ name: HOSTILE, description: HOSTILE, path: HOSTILE }],
+    skills: [{ name: HOSTILE, description: HOSTILE, path: HOSTILE, enabled: true, scope: "user" }],
     rules: { projectRulesPath: HOSTILE, exists: true },
     about: { extensionVersion: HOSTILE, engineVersion: HOSTILE, engineStatus: "ready" },
   });
@@ -137,9 +138,37 @@ describe("rendering", () => {
   });
 
   it("asks for a second click before removing an MCP server", () => {
-    expect(renderSection(context(), "mcp")).toContain('aria-label="Remove github"');
-    const armed = renderSection(context(snapshot(), { confirmingRemoval: "github" }), "mcp");
+    expect(renderSection(context(), "plugins")).toContain('aria-label="Remove github"');
+    const armed = renderSection(context(snapshot(), { confirmingRemoval: "github" }), "plugins");
     expect(armed).toContain('aria-label="Confirm removing github"');
+  });
+
+  it("shows account connectors, presets, and skill controls in one Plugins section", () => {
+    const html = renderSection(context(), "plugins");
+    expect(html).toContain("GitHub");
+    expect(html).toContain("12 tools");
+    expect(html).toContain('data-action="openConnectors"');
+    expect(html).toContain('data-action="mcpPreset"');
+    expect(html).toContain('aria-label="Edit github"');
+    expect(html).toContain('data-skill-toggle="~/.ditfa/skills/release-notes/SKILL.md"');
+    expect(html).toContain('aria-label="Delete release-notes"');
+    // Built-in skills can be turned off and read, but not deleted.
+    expect(html).not.toContain('aria-label="Delete imagegen"');
+    expect(html).toContain("Built in");
+    expect(html).toContain('data-action="createSkill"');
+  });
+
+  it("asks for a second click before deleting a skill, and turns the add form into an edit form", () => {
+    const path = "~/.ditfa/skills/release-notes/SKILL.md";
+    const armed = renderSection(context(snapshot(), { confirmingRemoval: `skill:${path}` }), "plugins");
+    expect(armed).toContain('aria-label="Confirm deleting release-notes"');
+    const editing = renderSection(
+      context(snapshot(), { mcpForm: { name: "github", transport: "stdio", target: "npx server-github", editing: "github" } }),
+      "plugins",
+    );
+    expect(editing).toContain("Edit github");
+    expect(editing).toContain("<span>Save</span>");
+    expect(editing).not.toContain('data-action="mcpPreset"');
   });
 
   it("counts matches per section in the navigation while searching", () => {

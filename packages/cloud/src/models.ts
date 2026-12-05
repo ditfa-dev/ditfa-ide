@@ -114,3 +114,48 @@ export function fetchApiModels(
 ): Promise<{ baseUrl: string; models: ApiModel[] }> {
   return http.request("/api/api-keys/models", { token, signal });
 }
+
+/** A model of Ditfa Code's menu: the plan's chat models usable, the others with the plans that include them. */
+export interface EditorModel extends ApiModel {
+  isDefault: boolean;
+  requiredPlans: string[];
+}
+
+const PLAN_ORDER = ["free", "plus", "pro", "premium"];
+
+/** The lowest plan that includes a model (`null` when any plan does). */
+export function lowestPlan(plans: string[]): string | null {
+  const known = plans.filter((plan) => PLAN_ORDER.includes(plan)).sort((a, b) => PLAN_ORDER.indexOf(a) - PLAN_ORDER.indexOf(b));
+  return known[0] ?? plans[0] ?? null;
+}
+
+/**
+ * `GET <models url>/models` with the sign-in's models key. A server that knows Ditfa Code answers with the plan's
+ * chat models (`available`, `required_plans`); `null` from an older one, which lists only Developer API models.
+ */
+export async function fetchEditorModels(baseUrl: string, key: string, fetchImpl: typeof fetch = fetch): Promise<EditorModel[] | null> {
+  const response = await fetchImpl(`${baseUrl.replace(/\/$/, "")}/models`, {
+    headers: { Authorization: `Bearer ${key}`, Accept: "application/json" },
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw new Error(`Ditfa answered HTTP ${response.status} for the model list.`);
+  const body = (await response.json().catch(() => null)) as { data?: unknown } | null;
+  const rows = Array.isArray(body?.data) ? (body.data as Record<string, unknown>[]) : [];
+  if (!rows.some((row) => typeof row?.available === "boolean")) return null;
+  const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : null);
+  return rows
+    .filter((row) => text(row?.id))
+    .map((row) => ({
+      id: text(row.id)!,
+      name: text(row.name) ?? text(row.id)!,
+      description: text(row.description),
+      contextWindow: row.context_window == null ? null : String(row.context_window),
+      supportsVision: row.supports_vision === true,
+      supportsTools: row.supports_tools !== false,
+      supportsReasoning: row.supports_reasoning === true,
+      creditsPerRequest: 0,
+      available: row.available === true,
+      isDefault: row.default === true,
+      requiredPlans: Array.isArray(row.required_plans) ? row.required_plans.filter((plan): plan is string => typeof plan === "string") : [],
+    }));
+}

@@ -108,6 +108,7 @@ function applyAction(state: SettingsSnapshot, action: SettingsSourceAction, now:
         mcp: {
           ...state.mcp,
           ditfaTools: account.mcp.ditfaTools,
+          connectors: account.mcp.connectors,
           terminalBridge: state.mcp.terminalAccess === "off" ? "off" : "connected",
         },
       };
@@ -129,6 +130,7 @@ function applyAction(state: SettingsSnapshot, action: SettingsSourceAction, now:
         mcp: {
           ...state.mcp,
           ditfaTools: { connected: false },
+          connectors: null,
           terminalBridge: state.mcp.terminalAccess === "off" ? "off" : "signedOut",
         },
       };
@@ -148,7 +150,7 @@ function applyAction(state: SettingsSnapshot, action: SettingsSourceAction, now:
       return withProvider(state, action.providerId, { hasKey: false, keyHint: undefined, status: "noKey" });
     case "addMcpServer":
       return withServers(state, [
-        ...state.mcp.servers,
+        ...state.mcp.servers.filter((server) => !(action.replace && server.name === action.name)),
         { name: action.name, transport: action.transport, target: action.target, enabled: true, status: "unknown" },
       ]);
     case "removeMcpServer":
@@ -167,6 +169,29 @@ function applyAction(state: SettingsSnapshot, action: SettingsSourceAction, now:
       );
     case "createRules":
       return { ...state, rules: { ...state.rules, exists: true } };
+    case "toggleSkill":
+      return {
+        ...state,
+        skills: state.skills.map((skill) => (skill.path === action.path ? { ...skill, enabled: action.enabled } : skill)),
+      };
+    case "deleteSkill":
+      return { ...state, skills: state.skills.filter((skill) => skill.path !== action.path) };
+    case "createSkill":
+      return {
+        ...state,
+        skills: [
+          ...state.skills,
+          {
+            name: action.name,
+            description: "Describe when the agent should use this skill.",
+            path: `~/.ditfa/skills/${action.name}/SKILL.md`,
+            enabled: true,
+            scope: "user",
+          },
+        ],
+      };
+    case "editSkill":
+    case "openConnectors":
     case "openSkillsFolder":
     case "openRules":
     case "runDoctor":
@@ -360,6 +385,7 @@ export function sampleSettings(now: number): SettingsSnapshot {
       handsFree: false,
       autoSendDictation: true,
       captureSource: "auto",
+      dictationEngine: "auto",
     },
     roundtable: {
       defaultMode: "review",
@@ -390,17 +416,32 @@ export function sampleSettings(now: number): SettingsSnapshot {
       ditfaTools: { connected: true, endpoint: "https://api.ditfa.com/mcp" },
       terminalAccess: "ask",
       terminalBridge: "connected",
+      connectors: [
+        { id: "github", name: "GitHub", status: "ok", toolCount: 26, iconUrl: null },
+        { id: "notion", name: "Notion", status: "needs_reconnect", toolCount: 14, iconUrl: null },
+      ],
     },
     skills: [
       {
         name: "release-notes",
         description: "Drafts release notes from the pull requests merged since the last tag.",
         path: "~/.ditfa/skills/release-notes/SKILL.md",
+        enabled: true,
+        scope: "user",
       },
       {
         name: "db-migration",
         description: "Writes a reversible migration and the test that proves it runs both ways.",
         path: "~/.ditfa/skills/db-migration/SKILL.md",
+        enabled: true,
+        scope: "repo",
+      },
+      {
+        name: "imagegen",
+        description: "Makes and edits images for the project.",
+        path: "~/.ditfa/skills/.system/imagegen/SKILL.md",
+        enabled: false,
+        scope: "system",
       },
     ],
     rules: { projectRulesPath: "/workspace/app/AGENTS.md", exists: false },

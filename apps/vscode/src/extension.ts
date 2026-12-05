@@ -7,6 +7,7 @@ import { ChatViewProvider } from "@ditfa-ide/vscode/ui/chatViewProvider";
 import { DitfaCodeActions } from "@ditfa-ide/vscode/ui/codeActions";
 import { Logger } from "@ditfa-ide/vscode/util/logger";
 import { VoiceService } from "@ditfa-ide/vscode/voice/voiceService";
+import { ReadAloud } from "@ditfa-ide/vscode/voice/readAloud";
 import { SettingsPanel } from "@ditfa-ide/vscode/ui/settingsPanel";
 import { ControllerSettingsSource } from "@ditfa-ide/vscode/ui/settingsSource";
 import { DeviceBridgeService } from "@ditfa-ide/vscode/devices/deviceBridge";
@@ -49,8 +50,16 @@ export function activate(context: vscode.ExtensionContext): void {
     ask: (text) => controller.askAndWait(text),
     speakerTarget: () => controller.completion.chatTarget("Read aloud"),
   });
-  view.setVoiceHandler((message) => voice.handle(message));
-  context.subscriptions.push(voice);
+  const reader = new ReadAloud({
+    backend: () => controller.voiceBackend(),
+    text: (entryId) => controller.entryText(entryId),
+    logger,
+    post: (message) => view.postToView(message),
+  });
+  view.setVoiceHandler((message) =>
+    message.type === "readAloud" || message.type === "stopReadAloud" ? reader.handle(message) : voice.handle(message),
+  );
+  context.subscriptions.push(voice, reader);
 
   // Terminal access for Ditfa on the web, the desktop app and MCP clients. Off until the user turns it on.
   const devices = new DeviceBridgeService({

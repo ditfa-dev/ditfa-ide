@@ -15,8 +15,11 @@ export interface VoiceIo {
   startCapture(): Promise<void>;
   stopCapture(): void;
   play(id: number, pcm16Base64: string, sampleRate: number): void;
-  /** Decodes and queues an encoded audio file (mp3, wav…) after whatever is playing. */
-  playFile(base64: string): Promise<void>;
+  /**
+   * Decodes and queues an encoded audio file (mp3, wav…) after whatever is playing. `onEnded` runs once it has
+   * played or was stopped; false when the audio could not be decoded (and nothing was queued).
+   */
+  playFile(base64: string, onEnded?: () => void): Promise<boolean>;
   stopPlayback(): void;
   chime(): void;
   /** Creates the audio context inside a click, so playback is allowed later. */
@@ -122,7 +125,7 @@ export function createVoiceIo(options: { post(message: WebviewMessage): void }):
       node.onended = () => playing.delete(node);
     },
 
-    async playFile(base64) {
+    async playFile(base64, onEnded) {
       const ctx = audio();
       const binary = atob(base64);
       const bytes = new Uint8Array(binary.length);
@@ -131,7 +134,7 @@ export function createVoiceIo(options: { post(message: WebviewMessage): void }):
       try {
         buffer = await ctx.decodeAudioData(bytes.buffer);
       } catch {
-        return;
+        return false;
       }
       const node = ctx.createBufferSource();
       node.buffer = buffer;
@@ -142,8 +145,10 @@ export function createVoiceIo(options: { post(message: WebviewMessage): void }):
       playing.add(node);
       node.onended = () => {
         playing.delete(node);
+        onEnded?.();
         if (playing.size === 0) options.post({ type: "voicePlaybackEnded" });
       };
+      return true;
     },
 
     stopPlayback() {

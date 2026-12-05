@@ -2,6 +2,7 @@ import { fetchProfile, type CloudProfile } from "./account";
 import { revokeSignIn } from "./auth";
 import { DitfaApiError, HttpClient, type HttpOptions } from "./http";
 import { streamChat, type LlmRequest, type LlmResult } from "./llm";
+import { fetchConnectors } from "./connectors";
 import { fetchApiModels, fetchCatalog, fetchMediaModels, type CloudCatalog, type ModelType } from "./models";
 import { fetchVoiceConfig, synthesize, transcribe, voiceSocketUrl, type VoiceConfig } from "./voice";
 
@@ -38,6 +39,11 @@ export class DitfaCloud {
   /** The models the editor's key can call, with capabilities and whether the plan includes each. */
   apiModels(signal?: AbortSignal) {
     return this.authed((token) => fetchApiModels(this.http, token, signal));
+  }
+
+  /** The connectors installed on the account, which the agent reaches through Ditfa tools. */
+  connectors(signal?: AbortSignal) {
+    return this.authed((token) => fetchConnectors(this.http, token, signal));
   }
 
   mediaModels(type: Exclude<ModelType, "chat">, signal?: AbortSignal) {

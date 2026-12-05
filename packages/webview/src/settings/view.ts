@@ -12,8 +12,7 @@ export type SectionId =
   | "completion"
   | "voice"
   | "roundtable"
-  | "mcp"
-  | "skills"
+  | "plugins"
   | "about";
 
 /** The add-server form keeps its text here, so a snapshot arriving mid-typing does not wipe it. */
@@ -21,6 +20,8 @@ export interface McpForm {
   name: string;
   transport: McpTransport;
   target: string;
+  /** The server being edited (its name stays), or null when adding. */
+  editing?: string | null;
 }
 
 export interface ViewContext {
@@ -33,7 +34,9 @@ export interface ViewContext {
   /** Inline validation messages, by field id. */
   errors: ReadonlyMap<string, string>;
   mcpForm: McpForm;
-  /** The MCP server whose Remove button is waiting for a second click. */
+  /** The name typed for a new skill. */
+  skillName: string;
+  /** The MCP server (or `skill:<path>`) whose Remove button is waiting for a second click. */
   confirmingRemoval: string | null;
   /** The provider whose key form is open, and the reason its last key was refused. */
   keyForm: { providerId: string; error: string | null } | null;

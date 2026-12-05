@@ -394,6 +394,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       case "voiceAudio":
       case "voiceCaptureFailed":
       case "voicePlaybackEnded":
+      case "readAloud":
+      case "stopReadAloud":
         await this.voiceHandler?.(message);
         break;
 
@@ -426,6 +428,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
       case "setupLocalDictation":
         void controller.localDictation.install(message.model === "fast" ? "fast" : "accurate");
+        break;
+
+      case "useFreeDictation":
+        await controller.useFreeDictation();
         break;
 
       case "cancelLocalDictation":

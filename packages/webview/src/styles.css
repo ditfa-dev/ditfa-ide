@@ -1527,6 +1527,24 @@ button.primary.large {
 .row-icon.copied {
   color: var(--add);
 }
+/* Read aloud: the row stays in sight while an answer is read; a soft pulse while the voice gets ready. */
+.row-actions:has(.read-aloud[aria-pressed="true"]) {
+  opacity: 1;
+}
+.row-icon.read-aloud.loading,
+.row-icon.read-aloud.playing {
+  color: var(--ditfa-blue);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .row-icon.read-aloud.loading .icon {
+    animation: read-aloud-wait 1.1s ease-in-out infinite;
+  }
+}
+@keyframes read-aloud-wait {
+  50% {
+    opacity: 0.35;
+  }
+}
 
 /* Editing a sent message in place. */
 .bubble.editing {
@@ -2349,6 +2367,16 @@ button.primary.large {
 .dict-option.recommended {
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);
 }
+/* Ditfa Voice: the no-download choice, across the whole card. */
+.dict-option.free {
+  grid-column: 1 / -1;
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+.dict-option[aria-busy="true"] {
+  opacity: 0.7;
+  pointer-events: none;
+}
 .dict-option-title {
   display: flex;
   align-items: center;
@@ -2412,117 +2440,13 @@ button.primary.large {
   }
 }
 
-/* ─── Opening: splash, then onboarding ─── */
-.gate:has(.splash),
+/* ─── Opening: onboarding ─── */
 .gate:has(.ob) {
   padding: 0;
   overflow-y: auto;
 }
 .gate .ob {
   margin: auto;
-}
-.splash {
-  position: relative;
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 14px;
-  min-height: 100%;
-  height: 100vh;
-  overflow: hidden;
-  animation: splash-out 0.35s ease-in 1.75s both;
-}
-.splash-glow {
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(40% 32% at 50% 44%, color-mix(in srgb, var(--ditfa-blue) 30%, transparent), transparent 70%);
-  animation: splash-glow 2s ease-out both;
-}
-.splash-mark {
-  position: relative;
-  width: 84px;
-  height: 84px;
-  filter: drop-shadow(0 10px 30px rgba(79, 148, 197, 0.45));
-}
-.splash-word {
-  position: relative;
-  display: flex;
-  align-items: baseline;
-  gap: 1px;
-  font-size: 30px;
-  font-weight: 650;
-  letter-spacing: 0.01em;
-}
-.splash-word > span:not(.splash-code) {
-  display: inline-block;
-  animation: splash-letter 0.55s cubic-bezier(0.16, 1, 0.3, 1) both;
-  animation-delay: calc(0.55s + var(--i) * 70ms);
-}
-.splash-code {
-  margin-inline-start: 8px;
-  background: var(--brand-gradient);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  font-weight: 500;
-  animation: splash-letter 0.6s cubic-bezier(0.16, 1, 0.3, 1) 0.95s both;
-}
-.splash-tag {
-  position: relative;
-  margin: 0;
-  color: var(--muted);
-  font-size: 12.5px;
-  letter-spacing: 0.02em;
-  animation: splash-fade 0.6s ease-out 1.15s both;
-}
-.splash-bar {
-  position: relative;
-  width: 96px;
-  height: 2px;
-  margin-top: 10px;
-  border-radius: 1px;
-  background: color-mix(in srgb, var(--fg) 10%, transparent);
-  overflow: hidden;
-}
-.splash-bar span {
-  display: block;
-  height: 100%;
-  background: var(--brand-gradient);
-  animation: splash-progress 1.7s cubic-bezier(0.65, 0, 0.35, 1) 0.1s both;
-}
-@keyframes splash-letter {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-    filter: blur(4px);
-  }
-}
-@keyframes splash-fade {
-  from {
-    opacity: 0;
-  }
-}
-@keyframes splash-glow {
-  from {
-    opacity: 0;
-    transform: scale(0.7);
-  }
-}
-@keyframes splash-progress {
-  from {
-    width: 0;
-  }
-  to {
-    width: 100%;
-  }
-}
-@keyframes splash-out {
-  to {
-    opacity: 0;
-    transform: scale(1.02);
-  }
 }
 
 .ob {
@@ -2761,8 +2685,6 @@ button.primary.large {
   color: var(--add);
 }
 @media (prefers-reduced-motion: reduce) {
-  .splash,
-  .splash *,
   .ob {
     animation: none !important;
   }
@@ -2844,16 +2766,6 @@ button svg {
   .gate-mark {
     width: 44px;
     height: 44px;
-  }
-  .splash {
-    gap: 8px;
-  }
-  .splash-mark {
-    width: 56px;
-    height: 56px;
-  }
-  .splash-word {
-    font-size: 24px;
   }
   .ob {
     gap: 12px;

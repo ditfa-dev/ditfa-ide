@@ -2,7 +2,7 @@
   "name": "ditfa-code",
   "displayName": "Ditfa Code",
   "description": "The AI coding agent that shows its work. Tab autocomplete, any model, your own keys or a Ditfa plan, review and undo every change hunk by hunk, checkpoints without Git, and a sandbox the engine enforces.",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "publisher": "ditfa",
   "license": "Apache-2.0",
   "icon": "media/icon.png",
@@ -778,11 +778,13 @@
           "enum": [
             "auto",
             "local",
+            "ditfa",
             "cloud"
           ],
           "enumDescriptions": [
             "Offline on this computer when it is set up, otherwise your Ditfa plan or OpenAI key",
             "Only offline on this computer (whisper.cpp): free, private, no internet",
+            "Ditfa Voice: Ditfa's own model through your Ditfa account, free on every plan, online, nothing to download (offline on this computer when signed out)",
             "Only your Ditfa plan or OpenAI key"
           ],
           "default": "auto",

@@ -706,6 +706,12 @@ export type HostMessage =
   /** Spoken reply audio as an encoded file (mp3, wav…), base64. */
   | { type: "voicePlaybackFile"; id: number; data: string; mime: string }
   | { type: "voicePlaybackStop" }
+  /** Read aloud: one piece of an answer's audio (mp3, wav…), base64, played after the one before. */
+  | { type: "readAloudAudio"; entryId: string; data: string; mime: string }
+  /** Every piece of the answer has been sent; it is done once they have played. */
+  | { type: "readAloudEnd"; entryId: string }
+  /** The answer could not be read (the host has told the user why). */
+  | { type: "readAloudFailed"; entryId: string; message: string }
   /** A turn finished while the panel was visible: a short sound, when enabled. */
   | { type: "chime" }
   | { type: "roundTableOptions"; options: RoundTableOption[]; suggested: string[]; error: string | null }
@@ -796,6 +802,7 @@ export type WebviewMessage =
   | { type: "voiceStop" }
   /** Sets up offline dictation with the chosen model, or stops a setup in progress. */
   | { type: "setupLocalDictation"; model: "fast" | "accurate" }
+  | { type: "useFreeDictation" }
   | { type: "cancelLocalDictation" }
   /** Voice mode's mute button: audio is dropped while muted, the conversation stays open. */
   | { type: "voiceMute"; muted: boolean }
@@ -806,6 +813,9 @@ export type WebviewMessage =
   | { type: "voiceCaptureFailed"; reason: string }
   /** Everything queued for playback has played. */
   | { type: "voicePlaybackEnded" }
+  /** Read an answer aloud (the speaker button under it), or stop reading. */
+  | { type: "readAloud"; entryId: string }
+  | { type: "stopReadAloud" }
   | { type: "requestRoundTableOptions" }
   | { type: "startRoundTable"; requestId: string; motion: string; mode: RoundTableMode; participants: string[] }
   | { type: "stopRoundTable"; entryId: string }

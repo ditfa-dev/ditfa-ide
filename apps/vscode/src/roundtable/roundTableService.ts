@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 
-import { DITFA_MODELS_URL, streamChat, type LlmEndpoint } from "@ditfa-ide/cloud";
+import { DITFA_MODELS_URL, fetchEditorModels, streamChat, type LlmEndpoint } from "@ditfa-ide/cloud";
 import {
   CAPABILITY_KEYS,
   capabilitiesFor,
@@ -416,9 +416,13 @@ export class RoundTableService implements vscode.Disposable {
     const options: RoundTableOption[] = [];
     const errors: string[] = [];
 
-    if (this.deps.ditfa.signedIn && this.deps.ditfa.view.modelsIncluded !== false) {
+    if (this.deps.ditfa.signedIn) {
       try {
-        const { models } = await this.deps.ditfa.cloud.apiModels();
+        // The plan's own chat models (every plan); an older server lists the Developer API models instead.
+        const key = await this.deps.keys.get(DITFA_ENGINE_ENV);
+        const editor = key ? await fetchEditorModels(DITFA_MODELS_URL, key).catch(() => null) : null;
+        const models =
+          editor ?? (this.deps.ditfa.view.modelsIncluded === false ? [] : (await this.deps.ditfa.cloud.apiModels()).models);
         for (const model of models.filter((candidate) => candidate.available)) {
           options.push(this.option("ditfa", "Ditfa", "subscription", model.id, model.name));
         }

@@ -12,6 +12,7 @@ export const icons = {
   download: icon('<path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/>'),
   save: icon('<path d="M3 3.5A1 1 0 0 1 4 2.5h6.5L13 5v7.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M5.5 2.5v3h4v-3M5.5 13.5v-4h5v4"/>'),
   play: icon('<path d="M5 3.5v9l7-4.5z"/>'),
+  speaker: icon('<path d="M2.5 6.2h2.2L8 3.5v9L4.7 9.8H2.5z"/><path d="M10.5 6a2.8 2.8 0 0 1 0 4M12.3 4.2a5.3 5.3 0 0 1 0 7.6"/>'),
   queue: icon('<path d="M3 4h10M3 8h10M3 12h6"/>'),
   insert: icon('<path d="M8 2.5v7M5 6.5l3 3 3-3"/><path d="M3 12.5h10"/>'),
   user: icon('<circle cx="8" cy="5.5" r="2.5"/><path d="M3 13.5a5 5 0 0 1 10 0"/>'),

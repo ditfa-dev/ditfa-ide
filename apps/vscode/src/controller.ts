@@ -2,9 +2,9 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as vscode from "vscode";
 
-import { contextWindowTokens, ditfaSpeech, openAiSpeech, planLabel, usageLeft, type LlmRequest, type LlmResult, type SpeechBackend, type VoiceConfig } from "@ditfa-ide/cloud";
+import { contextWindowTokens, DITFA_MODELS_URL, fetchEditorModels, lowestPlan, type EditorModel, ditfaSpeech, openAiSpeech, planLabel, usageLeft, type LlmRequest, type LlmResult, type SpeechBackend, type VoiceConfig } from "@ditfa-ide/cloud";
 import { AccountManager } from "@ditfa-ide/vscode/account/accountManager";
-import { DitfaAccount, DITFA_TOOLS_ENV } from "@ditfa-ide/vscode/account/ditfaAccount";
+import { DitfaAccount, DITFA_ENGINE_ENV, DITFA_TOOLS_ENV } from "@ditfa-ide/vscode/account/ditfaAccount";
 import { RoundTableService } from "@ditfa-ide/vscode/roundtable/roundTableService";
 import { ApiKeys } from "@ditfa-ide/vscode/account/apiKeys";
 import { DitfaStatusBar } from "@ditfa-ide/vscode/account/statusBar";
@@ -152,6 +152,8 @@ export class DitfaController implements vscode.Disposable {
   private readonly modelCaps = new Map<string, ModelCapabilitiesView>();
   /** The first Ditfa model the plan includes: what quick fixes and Tab use before a model is picked. */
   private defaultDitfaModel: string | null = null;
+  /** The plan has none of Ditfa's models (all locked): the panel offers an upgrade or another provider. */
+  private ditfaNoModels = false;
   /** The user pressed Stop on the running turn: the queue waits instead of sending the next message. */
   private stopRequested = false;
   private panelVisible: () => boolean = () => false;
@@ -525,7 +527,10 @@ export class DitfaController implements vscode.Disposable {
     }
     return Object.entries(servers).map(([name, server]) => {
       const url = typeof server.url === "string" ? server.url : null;
-      const command = [server.command, ...(Array.isArray(server.args) ? server.args : [])].filter((part) => typeof part === "string").join(" ");
+      const command = [server.command, ...(Array.isArray(server.args) ? server.args : [])]
+        .filter((part): part is string => typeof part === "string")
+        .map(quoteArgument)
+        .join(" ");
       const enabled = server.enabled !== false;
       const tools = live.get(name);
       return {
@@ -548,6 +553,33 @@ export class DitfaController implements vscode.Disposable {
     await client.request("config/mcpServer/reload", undefined);
   }
 
+  /**
+   * Changes how a server starts (its command or URL) and keeps the rest of its table: env, headers, tokens, timeouts
+   * and whether it is on. Keys that belong only to the other transport go when the transport changes.
+   */
+  async editMcpServer(name: string, value: { command: string; args: string[] } | { url: string }): Promise<void> {
+    await this.connect();
+    const client = this.client;
+    if (!client) throw new Error("The Ditfa engine is not running.");
+    const config = await client.request("config/read", { includeLayers: false, cwd: resolveWorkspaceRoot() ?? null });
+    const raw = (config.config as Record<string, unknown>).mcp_servers as Record<string, unknown> | undefined;
+    const current = raw?.[name] && typeof raw[name] === "object" ? (raw[name] as Record<string, unknown>) : {};
+    const http = "url" in value;
+    const wasHttp = typeof current.url === "string";
+    const otherTransport = http ? STDIO_ONLY_KEYS : HTTP_ONLY_KEYS;
+    const kept = Object.fromEntries(
+      Object.entries(current).filter(
+        ([key]) => !["command", "args", "url"].includes(key) && (http === wasHttp || !otherTransport.includes(key)),
+      ),
+    );
+    await client.request("config/value/write", {
+      keyPath: `mcp_servers.${name}`,
+      value: { ...kept, ...value } as never,
+      mergeStrategy: "replace",
+    });
+    await client.request("config/mcpServer/reload", undefined);
+  }
+
   async setMcpServerEnabled(name: string, enabled: boolean): Promise<void> {
     await this.connect();
     const client = this.client;
@@ -556,18 +588,33 @@ export class DitfaController implements vscode.Disposable {
     await client.request("config/mcpServer/reload", undefined);
   }
 
-  /** Skills the engine found for the open folders. */
-  async skills(): Promise<{ name: string; description: string; path: string }[]> {
+  /** Skills the engine found for the open folders, on or off, and where each comes from. */
+  async skills(): Promise<{ name: string; description: string; path: string; enabled: boolean; scope: "user" | "repo" | "system" | "admin" }[]> {
     await this.connect();
     if (!this.client) return [];
     try {
-      const response = await this.client.request("skills/list", { cwds: workspaceRoots() });
+      const response = await this.client.request("skills/list", { cwds: workspaceRoots(), forceReload: true });
+      const seen = new Set<string>();
       return response.data
         .flatMap((entry) => entry.skills)
-        .map((skill) => ({ name: skill.name, description: skill.shortDescription ?? skill.description, path: skill.path }));
+        .filter((skill) => !seen.has(skill.path) && seen.add(skill.path))
+        .map((skill) => ({
+          name: skill.name,
+          description: skill.shortDescription ?? skill.description,
+          path: skill.path,
+          enabled: skill.enabled !== false,
+          scope: skill.scope,
+        }));
     } catch {
       return [];
     }
+  }
+
+  /** Turns a skill on or off for every conversation (the engine's config, by its SKILL.md path). */
+  async setSkillEnabled(path: string, enabled: boolean): Promise<void> {
+    await this.connect();
+    if (!this.client) throw new Error("The Ditfa engine is not running.");
+    await this.client.request("skills/config/write", { path, enabled });
   }
 
   storedKey(envKey: string): Promise<string | undefined> {
@@ -670,14 +717,18 @@ export class DitfaController implements vscode.Disposable {
     }
   }
 
-  async copyEntry(entryId: string): Promise<void> {
+  /** The text of a chat entry (a message, a plan, a command and its output), or null. */
+  entryText(entryId: string): string | null {
     const entry = this.session?.snapshot().entries.find((candidate) => candidate.id === entryId);
-    const text =
-      entry?.kind === "user" || entry?.kind === "assistant" || entry?.kind === "plan"
-        ? entry.text
-        : entry?.kind === "command"
-          ? `${entry.command}\n${entry.output}`
-          : null;
+    return entry?.kind === "user" || entry?.kind === "assistant" || entry?.kind === "plan"
+      ? entry.text
+      : entry?.kind === "command"
+        ? `${entry.command}\n${entry.output}`
+        : null;
+  }
+
+  async copyEntry(entryId: string): Promise<void> {
+    const text = this.entryText(entryId);
     if (text) {
       await vscode.env.clipboard.writeText(text);
     }
@@ -1318,28 +1369,41 @@ export class DitfaController implements vscode.Disposable {
     }
   }
 
-  /** The models the editor's Ditfa key can call, with a lock on those the plan does not include. */
+  /**
+   * The models of Ditfa's menu: the plan's own chat models usable (every plan, Free included, paid from the plan's
+   * usage), the others locked with the lowest plan that includes them. An older server lists only Developer API
+   * models, locked unless the plan has API access.
+   */
   private async ditfaModelChoices(): Promise<ModelChoice[]> {
-    const { models } = await this.ditfa.cloud.apiModels();
-    const included = this.ditfa.view.modelsIncluded !== false;
+    const key = await this.keys.get(DITFA_ENGINE_ENV);
+    const editor = key ? await fetchEditorModels(DITFA_MODELS_URL, key).catch(() => null) : null;
     const upgrade = this.ditfa.view.profile?.upgrade?.plan ?? null;
-    this.defaultDitfaModel = included ? (models.find((model) => model.available)?.id ?? null) : null;
-    return models.map((model) => ({
-      id: model.id,
-      label: model.name,
-      description: model.description,
-      efforts: [],
-      isDefault: false,
-      capabilities: {
-        vision: model.supportsVision,
-        tools: model.supportsTools,
-        reasoning: model.supportsReasoning,
+    const included = editor !== null || this.ditfa.view.modelsIncluded !== false;
+    const models: EditorModel[] =
+      editor ??
+      (await this.ditfa.cloud.apiModels()).models.map((model) => ({ ...model, isDefault: false, requiredPlans: [] }));
+    const usable = models.filter((model) => included && model.available);
+    this.ditfaNoModels = models.length > 0 && usable.length === 0;
+    this.defaultDitfaModel = (usable.find((model) => model.isDefault) ?? usable[0])?.id ?? null;
+    return models.map((model) => {
+      const locked = !included || !model.available;
+      return {
+        id: model.id,
+        label: model.name || model.id,
+        description: model.description,
         efforts: [],
-        contextWindow: contextWindowTokens(model.contextWindow),
-      },
-      locked: !included || !model.available,
-      requiredPlan: !included || !model.available ? upgrade : null,
-    }));
+        isDefault: model.isDefault,
+        capabilities: {
+          vision: model.supportsVision,
+          tools: model.supportsTools,
+          reasoning: model.supportsReasoning,
+          efforts: [],
+          contextWindow: contextWindowTokens(model.contextWindow),
+        },
+        locked,
+        requiredPlan: locked ? (lowestPlan(model.requiredPlans.filter((plan) => plan !== "free")) ?? upgrade) : null,
+      };
+    });
   }
 
   private rememberCapabilities(models: ModelChoice[]): void {
@@ -1834,7 +1898,8 @@ export class DitfaController implements vscode.Disposable {
       avatarUrl: view.user?.image ?? null,
       plan: view.plan,
       planLabel: view.planLabel,
-      modelsIncluded: view.modelsIncluded,
+      // Every plan has Ditfa's models in the editor now; the banner is only for a plan the server gives none.
+      modelsIncluded: this.ditfaNoModels ? false : view.modelsIncluded === null ? null : true,
       usageLeft: usageLeft(profile),
       upgrade: profile?.upgrade ? { planLabel: planLabel(profile.upgrade.plan), url: profile.upgrade.url } : null,
     };
@@ -1860,10 +1925,15 @@ export class DitfaController implements vscode.Disposable {
 
   /**
    * What dictation runs on. `auto` prefers offline dictation on this computer (free, private) and falls back to
-   * the Ditfa plan or an OpenAI key; `local` and `cloud` keep to one side.
+   * the Ditfa plan or an OpenAI key; `ditfa` is Ditfa Voice through the signed-in account (free, online, no
+   * download), with offline dictation when signed out; `local` and `cloud` keep to one side.
    */
   async dictationBackend(): Promise<SpeechBackend | null> {
     const engine = vscode.workspace.getConfiguration("ditfa").get<string>("voice.dictationEngine", "auto");
+    if (engine === "ditfa") {
+      if (this.ditfaVoiceReady()) return ditfaSpeech(this.ditfa.cloud, Boolean(this.voiceConfig?.speech));
+      return this.localDictation.backend(() => this.dictationVocabulary());
+    }
     if (engine !== "cloud") {
       const local = this.localDictation.backend(() => this.dictationVocabulary());
       if (local || engine === "local") return local;
@@ -1880,11 +1950,20 @@ export class DitfaController implements vscode.Disposable {
     return [folder, file, language].filter(Boolean).join(", ");
   }
 
+  /** Dictation on Ditfa Voice from now on: chosen from the microphone's setup card. */
+  async useFreeDictation(): Promise<void> {
+    await vscode.workspace.getConfiguration("ditfa").update("voice.dictationEngine", "ditfa", vscode.ConfigurationTarget.Global);
+  }
+
   private dictationLabel(): string | null {
     const engine = vscode.workspace.getConfiguration("ditfa").get<string>("voice.dictationEngine", "auto");
+    if (engine === "ditfa") {
+      if (this.ditfaVoiceReady()) return "Ditfa Voice";
+      return this.localDictation.ready() ? "On this computer" : null;
+    }
     if (engine !== "cloud" && this.localDictation.ready()) return "On this computer";
     if (engine === "local") return null;
-    return this.ditfaVoiceReady() ? "Ditfa" : this.openAiKeyStored ? "OpenAI" : null;
+    return this.ditfaVoiceReady() ? "Ditfa Voice" : this.openAiKeyStored ? "OpenAI" : null;
   }
 
   private voiceAvailability(): VoiceAvailability {
@@ -1900,9 +1979,9 @@ export class DitfaController implements vscode.Disposable {
     if (this.ditfaVoiceReady()) {
       return withDictation({
         conversation: Boolean(config?.speech),
-        reason: config?.speech ? null : "Ditfa's voices are not available right now.",
+        reason: config?.speech ? null : "Ditfa Voice is not available right now.",
         upgradeUrl: null,
-        backend: "Ditfa",
+        backend: "Ditfa Voice",
       });
     }
     if (this.openAiKeyStored) {
@@ -2062,4 +2141,15 @@ async function readText(path: string): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+/** Server settings only a command (stdio) server has, and only a URL (http) server has. */
+const STDIO_ONLY_KEYS = ["env", "env_vars", "cwd"];
+const HTTP_ONLY_KEYS = ["bearer_token", "bearer_token_env_var", "http_headers", "env_http_headers"];
+
+/** One command-line argument as the settings form shows it, quoted when it has spaces, so editing keeps it whole. */
+function quoteArgument(part: string): string {
+  if (part === "") return '""';
+  if (!/\s/.test(part)) return part;
+  return part.includes('"') ? `'${part}'` : `"${part}"`;
 }

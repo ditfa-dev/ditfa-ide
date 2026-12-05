@@ -5,6 +5,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.0] — 2026-12-05
+
+### Added
+
+- **Ditfa's models on every plan, Free included.** Signed in to Ditfa, the agent runs on the models your plan includes, the same ones as Ditfa on the web, and counts against the same usage. Free no longer asks you to upgrade first. Models your plan does not include show with a lock and the plan that has them. Needs the matching Ditfa server update.
+- **One Plugins page.** MCP & tools and Skills & rules are now one Settings page:
+  - **Your Ditfa account's connectors.** GitHub, Notion and the other apps you connected on the web show here with their status, and the agent can use them too. **Open Plugins** adds more.
+  - **Popular servers in one click.** Context7, Playwright, DeepWiki, Memory and Fetch fill the form for you. **Edit** changes a server's command or URL and keeps its environment and headers.
+  - **Skills you can manage.** Turn any skill on or off, built-in ones included. Open one to edit it, delete your own (they go to the trash), or name a new one and start from a template.
+- **Ditfa Voice on every plan, Free included.** Signed in to Ditfa, dictation and voice mode run on Ditfa's own speech models, free and online, in many languages, with nothing to download. The microphone's setup card offers Ditfa Voice next to the two offline models; signed out, dictation stays offline on this computer. Choose what dictation runs on in Settings → Voice → Dictation. Needs the matching Ditfa server update.
+- **Read aloud.** A speaker button under each answer reads it with Ditfa Voice, without the code blocks. Click it again, or start another answer, to stop.
+
+### Fixed
+
+- **Model names show as names.** The model menu shows each Ditfa model's name from your plan instead of its internal id, and searching finds a model by either.
+- **Adding an MCP server is clearer.** The name field no longer looks filled in when it is empty.
+
 ## [1.0.1] — 2026-12-05
 
 ### Fixed

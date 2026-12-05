@@ -5,6 +5,7 @@ import {
   actionKey,
   isLanguageId,
   mcpServerProblem,
+  skillNameProblem,
   readSetting,
   type BooleanSettingKey,
   type FeatureSettingKey,
@@ -26,6 +27,7 @@ import { applyPending, Pending } from "./edits";
 import { parseModelValue } from "./models";
 import { PRICES_FIELD, readPriceForm } from "./preferences";
 import { isSectionId, renderNav, renderResults, renderSection, searchRows } from "./sections";
+import { MCP_PRESETS } from "./tools";
 import type { McpForm, SectionId, ViewContext } from "./view";
 
 /**
@@ -53,7 +55,8 @@ let confirmingRemoval: string | null = null;
 /** The open key form. The key itself stays out of state that renders: only the input holds it. */
 let keyForm: { providerId: string; error: string | null } | null = null;
 let keyDraft = "";
-let mcpForm: McpForm = { name: "", transport: "stdio", target: "" };
+let mcpForm: McpForm = { name: "", transport: "stdio", target: "", editing: null };
+let skillName = "";
 let announceTimer = 0;
 let resultCount = 0;
 
@@ -136,7 +139,10 @@ function settle(key: string): void {
   toggles.settle(key);
   const succeeded = !failed.delete(key);
   if (key === "addMcpServer" && succeeded) {
-    mcpForm = { name: "", transport: mcpForm.transport, target: "" };
+    mcpForm = { name: "", transport: mcpForm.transport, target: "", editing: null };
+  }
+  if (key === "createSkill" && succeeded) {
+    skillName = "";
   }
 }
 
@@ -146,7 +152,7 @@ function effective(): SettingsSnapshot | null {
 
 function viewContext(): ViewContext | null {
   const view = effective();
-  return view && { snapshot: view, busy, drafts, errors, mcpForm, confirmingRemoval, keyForm, now: Date.now() };
+  return view && { snapshot: view, busy, drafts, errors, mcpForm, skillName, confirmingRemoval, keyForm, now: Date.now() };
 }
 
 function render(): void {
@@ -333,7 +339,15 @@ function onClick(event: MouseEvent): void {
     render();
     return;
   }
+  if (name === "deleteSkill" && confirmingRemoval !== `skill:${actionButton.dataset.path}`) {
+    confirmingRemoval = `skill:${actionButton.dataset.path ?? ""}`;
+    render();
+    return;
+  }
   confirmingRemoval = null;
+  if (formAction(name, actionButton)) {
+    return;
+  }
   const action = actionFrom(actionButton);
   if (action) {
     dispatch(action);
@@ -368,6 +382,13 @@ function actionFrom(element: HTMLElement): SettingsAction | null {
       return name ? { type: action, name } : null;
     case "addMcpServer":
       return serverToAdd();
+    case "openConnectors":
+      return { type: action };
+    case "editSkill":
+    case "deleteSkill":
+      return element.dataset.path ? { type: action, path: element.dataset.path } : null;
+    case "createSkill":
+      return skillToCreate();
     default:
       return null;
   }
@@ -401,23 +422,80 @@ function keyPageUrl(url: string): string | null {
   return snapshot?.providers.some((provider) => provider.keyUrl === url) ? url : null;
 }
 
+/** Buttons that only change the forms on this page; nothing leaves for the host. */
+function formAction(name: string, element: HTMLElement): boolean {
+  if (name === "mcpPreset") {
+    const preset = MCP_PRESETS.find((item) => item.id === element.dataset.preset);
+    if (preset) {
+      const taken = new Set(snapshot?.mcp.servers.map((server) => server.name.toLowerCase()) ?? []);
+      let serverName = preset.id;
+      for (let n = 2; taken.has(serverName); n++) serverName = `${preset.id}-${n}`;
+      mcpForm = { name: serverName, transport: preset.transport, target: preset.target, editing: null };
+      errors.delete("mcp-name");
+      errors.delete("mcp-target");
+      render();
+      focusField("mcp-add");
+    }
+    return true;
+  }
+  if (name === "editMcpServer") {
+    const server = snapshot?.mcp.servers.find((item) => item.name === element.dataset.name);
+    if (server) {
+      mcpForm = { name: server.name, transport: server.transport, target: server.target, editing: server.name };
+      errors.delete("mcp-name");
+      errors.delete("mcp-target");
+      render();
+      focusField("mcp-target");
+    }
+    return true;
+  }
+  if (name === "cancelMcpEdit") {
+    mcpForm = { name: "", transport: mcpForm.transport, target: "", editing: null };
+    errors.delete("mcp-name");
+    errors.delete("mcp-target");
+    render();
+    return true;
+  }
+  return false;
+}
+
 function serverToAdd(): SettingsAction | null {
   errors.delete("mcp-name");
   errors.delete("mcp-target");
-  const problem = mcpServerProblem(mcpForm, snapshot?.mcp.servers.map((server) => server.name) ?? []);
+  const editing = mcpForm.editing ?? null;
+  const others = (snapshot?.mcp.servers ?? []).map((server) => server.name).filter((other) => other !== editing);
+  const problem = mcpServerProblem(mcpForm, others);
   if (problem) {
     errors.set(`mcp-${problem.field}`, problem.message);
     render();
     focusField(`mcp-${problem.field}`);
     return null;
   }
-  return { type: "addMcpServer", name: mcpForm.name.trim(), transport: mcpForm.transport, target: mcpForm.target.trim() };
+  const action = { type: "addMcpServer", name: mcpForm.name.trim(), transport: mcpForm.transport, target: mcpForm.target.trim() } as const;
+  return editing ? { ...action, replace: true } : action;
+}
+
+function skillToCreate(): SettingsAction | null {
+  errors.delete("skill-name");
+  const problem = skillNameProblem(skillName, snapshot?.skills.map((skill) => skill.name) ?? []);
+  if (problem) {
+    errors.set("skill-name", problem);
+    render();
+    focusField("skill-name");
+    return null;
+  }
+  return { type: "createSkill", name: skillName.trim() };
 }
 
 function onChange(event: Event): void {
   const target = event.target;
   if (target instanceof HTMLInputElement && target.dataset.mcpToggle !== undefined) {
     dispatch({ type: "toggleMcpServer", name: target.dataset.mcpToggle, enabled: target.checked });
+    render();
+    return;
+  }
+  if (target instanceof HTMLInputElement && target.dataset.skillToggle !== undefined) {
+    dispatch({ type: "toggleSkill", path: target.dataset.skillToggle, enabled: target.checked });
     render();
     return;
   }
@@ -544,6 +622,10 @@ function onInput(event: Event): void {
     keyDraft = target.value;
     return;
   }
+  if (target.dataset.skillName !== undefined) {
+    skillName = target.value;
+    return;
+  }
   const field = target.dataset.mcpField;
   if (field === "name" || field === "target") {
     mcpForm = { ...mcpForm, [field]: target.value };
@@ -598,6 +680,13 @@ function onKeydown(event: KeyboardEvent): void {
     } else if (target.dataset.priceInput !== undefined) {
       event.preventDefault();
       addPrice();
+    } else if (target.dataset.skillName !== undefined) {
+      event.preventDefault();
+      const action = skillToCreate();
+      if (action) {
+        dispatch(action);
+        render();
+      }
     } else if (target.dataset.mcpField) {
       event.preventDefault();
       const action = serverToAdd();
