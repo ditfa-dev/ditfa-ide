@@ -24,9 +24,13 @@ async function run() {
 
     const folder = vscode.workspace.workspaceFolders?.[0];
     if (!folder) throw new Error("no workspace folder");
-    const document = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(folder.uri, "src", "keep.ts"));
+    const file = (process.env.DITFA_SMOKE_FILE || "src/keep.ts").split("/");
+    const document = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(folder.uri, ...file));
     const editor = await vscode.window.showTextDocument(document, vscode.ViewColumn.One);
-    editor.selection = new vscode.Selection(0, 0, document.lineCount, 0);
+    const action = process.env.DITFA_SMOKE_ACTION;
+    if (!action) editor.selection = new vscode.Selection(0, 0, document.lineCount, 0);
+    // A pause before the action, for a recording to start.
+    await sleep(Number(process.env.DITFA_SMOKE_DELAY_MS || 0));
     if (process.env.DITFA_SMOKE_SEND !== "0") {
       await vscode.commands.executeCommand("ditfa.explainSelection");
       log("sent");
@@ -39,10 +43,23 @@ async function run() {
         problems = vscode.languages.getDiagnostics(document.uri);
       }
       log(`problems ${problems.length}`);
+      if (problems[0]) editor.selection = new vscode.Selection(problems[0].range.start, problems[0].range.start);
       await vscode.commands.executeCommand("ditfa.quickFix", document.uri, problems);
       log(`quickFix done: ${JSON.stringify(document.getText())}`);
       await sleep(6000);
       log(`problems after ${vscode.languages.getDiagnostics(document.uri).length}`);
+    }
+
+    if (process.env.DITFA_SMOKE_ACTION === "fixProblems") {
+      // The lightbulb's "Fix with Ditfa Agent…": the problems go to the agent in the chat.
+      let problems = [];
+      for (let tries = 0; tries < 30 && problems.length === 0; tries += 1) {
+        await sleep(500);
+        problems = vscode.languages.getDiagnostics(document.uri);
+      }
+      log(`problems ${problems.length}`);
+      await vscode.commands.executeCommand("ditfa.fixProblems", document.uri, undefined, problems);
+      log("sent to the agent");
     }
 
     const started = Date.now();

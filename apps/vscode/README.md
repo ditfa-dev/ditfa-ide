@@ -1,67 +1,141 @@
-# Ditfa Code for VS Code
+<p align="center">
+  <a href="https://ditfa.com/downloads"><img src="https://raw.githubusercontent.com/ditfa-dev/ditfa-ide/main/apps/vscode/media/readme/hero.png" alt="Ditfa Code, the AI coding agent for VS Code that shows its work" width="100%"></a>
+</p>
 
-An AI coding agent that reads, writes, and runs code in your workspace, and shows its work.
+<h1 align="center">Ditfa Code: AI coding agent for VS Code</h1>
 
-For VS Code and editors built on it, such as Cursor, Windsurf, and VSCodium.
+<p align="center">
+  An AI coding agent, chat, in-place fixes and Tab autocomplete for VS Code, Cursor, Windsurf and VSCodium.<br>
+  It reads, writes and runs code in your workspace, and shows every step before it lands.
+</p>
 
----
+<p align="center">
+  <img src="https://img.shields.io/badge/version-1.0.0-4f94c5" alt="Version 1.0.0">
+  <img src="https://img.shields.io/badge/VS%20Code-1.90%2B-2d62a0" alt="VS Code 1.90 or newer">
+  <img src="https://img.shields.io/badge/license-Apache--2.0-2f9e6b" alt="Apache-2.0 license">
+</p>
 
-## Why Ditfa Code
-
-- **Works in one click.** No CLI to install first: the panel downloads its engine, checks it against the published SHA-256, and connects. Remote-SSH and WSL windows install on the remote side.
-- **One sign-in for everything Ditfa.** Sign in with Ditfa in the browser and the panel gets your plan's models, Ditfa's own tools (web search, images, and more) over MCP, and your usage. Editors that cannot receive the link take a code pasted.
-- **Any model, no account required.** Sign in with Ditfa, bring a key for OpenAI, Anthropic, Gemini, OpenRouter, or DeepSeek, or point it at Ollama or LM Studio. Keys live in your system keychain.
-- **Tab autocomplete.** Suggestions appear as grey text and <kbd>Tab</kbd> accepts them, from your Ditfa plan or the provider and model you choose, including a local one. Nothing is sent until a provider is set, and files that look like secrets are never used.
-- **Fix with Ditfa, in place.** The lightbulb on any error fixes the code around it and shows the change in the refactor preview first. For bigger problems, hand it to the agent.
-- **A round table of models.** Several models on one task: anonymous review and ranking, or a team where each part goes to the model best suited for it, led by the strongest.
-- **Talk to it.** Dictate into the message box, or switch to voice mode and Ditfa answers out loud in your language.
-- **You see every change before it lands, and keep only the parts you want.** Edits appear as a diff inside the approval card with a checkbox on every hunk, and open in the native diff editor. After an edit lands each hunk has its own Undo, and the agent is told what you took back so it does not put it back.
-- **Undo without Git.** Every message is a checkpoint: restore it to revert the agent's file changes and rewind the conversation. Effects of commands, such as installed packages, are not undone, and the panel says so.
-- **Plan mode the agent cannot talk its way out of.** Read-only is enforced by the engine's sandbox, not by a prompt.
-- **Survives everything.** Conversations come back after a reload, with their commands and diffs. If the engine crashes it restarts and resumes. Stop always stops: a turn that ignores it loses its engine.
-- **Keep typing while it works.** Messages sent during a turn wait in a queue above the input; send one now, edit it, or steer the running turn with <kbd>Cmd/Ctrl</kbd>+<kbd>Enter</kbd>. You get a notification when it is done.
-- **Light on your machine.** The panel is under 180 KB of script with no framework, streaming is batched, long threads render only what is on screen, and the engine starts when you open the panel, not with the editor.
-- **Watch it work, one line at a time.** A live task list ticks off each step. Commands, edits and searches fold into one line per stretch ("Ran 2 commands, edited 3 files +40 −12") that opens to show every command and diff, with each model maker's own logo beside the model.
-- **Every turn ends with a summary.** Done, stopped or stopped by an error, what it changed and how many tasks are left, with Continue one click away.
-- **No surprises on cost.** A context meter, the real model under every turn, and an optional hard limit per turn. Each stretch of work can show its time, its tokens and an estimated cost from the model's public price (time only, unless you turn the others on), and you can set your own prices. An agent stuck repeating a command is stopped.
+<p align="center">
+  <a href="https://ditfa.com/downloads">Website</a> ·
+  <a href="#get-started">Get started</a> ·
+  <a href="#faq-and-troubleshooting">FAQ</a> ·
+  <a href="https://github.com/ditfa-dev/ditfa-ide/blob/main/apps/vscode/CHANGELOG.md">What's new in 1.0</a> ·
+  <a href="https://github.com/ditfa-dev/ditfa-ide/issues">Report an issue</a>
+</p>
 
 ---
 
-## Getting started
+## Agent
 
-1. Open **Ditfa Code** in the activity bar, or press <kbd>Ctrl/Cmd</kbd>+<kbd>Alt</kbd>+<kbd>J</kbd>.
-2. Choose how to reach a model.
+Give Ditfa a task and watch it work. A live task list ticks off each step, commands and edits fold into one line you can open, and every turn ends with a card that says what changed, with **Review** and **Undo** one click away.
+
+<p align="center"><img src="https://raw.githubusercontent.com/ditfa-dev/ditfa-ide/main/apps/vscode/media/readme/agent.gif" alt="Ditfa Code agent fixing a TypeScript error: it reads the file, creates a module, runs the tests and reports what changed" width="100%"></p>
+
+- **You stay in control.** Choose what the agent may touch: read only, ask first, auto inside the workspace, or full access. Read-only is enforced by the engine's sandbox, not by a prompt.
+- **Keep only the parts you want.** Edits show as a diff with a checkbox on every hunk, and each hunk has its own Undo after it lands.
+- **Undo without Git.** Every message is a checkpoint you can restore.
+
+## Chat
+
+Ask about the code you have open. Select code and choose **Ditfa: Explain Selection**, or attach files with `@` and run commands and skills with `/`. Chat mode answers and explains and never edits files.
+
+<p align="center"><img src="https://raw.githubusercontent.com/ditfa-dev/ditfa-ide/main/apps/vscode/media/readme/chat.gif" alt="Ditfa Code chat explaining selected TypeScript code inside VS Code" width="100%"></p>
+
+## Fix with Ditfa
+
+The lightbulb on any error or warning offers **Fix with Ditfa**. The fix is written in place, the editor checks it, and the line above offers **Keep**, **Undo** and **Diff**. For a bigger problem, **Fix with Ditfa Agent…** hands it to the agent.
+
+<p align="center"><img src="https://raw.githubusercontent.com/ditfa-dev/ditfa-ide/main/apps/vscode/media/readme/fix.gif" alt="Fix with Ditfa correcting a TypeScript error in place, with Keep, Undo and Diff above the fixed code" width="100%"></p>
+
+## Also in the box
+
+| | |
+| --- | --- |
+| **Tab autocomplete** | Grey-text suggestions as you type, <kbd>Tab</kbd> to accept. Use your Ditfa plan, your own key, or a local model. Files that look like secrets are never sent. |
+| **Any model** | Ditfa's models, OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, or local models through Ollama and LM Studio. |
+| **Plan mode** | A step-by-step plan first. Save it, or click **Implement**. |
+| **Round table** | Several models on one task: anonymous review and ranking, or a team led by the strongest model. |
+| **Voice** | Dictate into the message box, or talk to Ditfa and hear the answer. |
+| **Clear costs** | A context meter, the real model under every turn, optional time, tokens and estimated cost per stretch of work, and a hard token limit per turn. |
+| **Terminal access** | Let Ditfa read your editor's terminals and, if you allow it, run commands in a terminal you can see. Off by default. |
+| **Remote ready** | Works in Remote-SSH and WSL windows; the engine installs on the remote side. |
+
+---
+
+## Get started
+
+1. Install **Ditfa Code** and open it from the activity bar, or press <kbd>Ctrl/Cmd</kbd>+<kbd>Alt</kbd>+<kbd>J</kbd>. There is no CLI to install first: the panel downloads its engine and checks it against the published SHA-256.
+2. Choose how to reach a model: **sign in with Ditfa**, add your own API key, or pick a local model.
 3. Ask for something. Use `@` to attach files and `/` for commands and skills.
 
-If you already have the CLI, the extension uses it. It looks at `ditfa.executablePath`, your `PATH`, the usual install locations, and then its own managed copy. On a machine with no access to GitHub, copy the binary from a [release](https://github.com/ditfa-dev/ditfa-cli/releases) and use **Ditfa: Locate ditfa Binary…**.
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>Ctrl/Cmd</kbd>+<kbd>Alt</kbd>+<kbd>J</kbd> | Open Ditfa Code |
+| <kbd>Ctrl/Cmd</kbd>+<kbd>Alt</kbd>+<kbd>L</kbd> | Add the selection to the chat |
+| <kbd>Ctrl/Cmd</kbd>+<kbd>Alt</kbd>+<kbd>E</kbd> | Edit the selection |
+| Lightbulb on a problem | Fix with Ditfa |
 
-Something wrong? **Ditfa: Run Diagnostics** writes a report you can read and share. It never includes key values.
+## Models and plans
 
----
+- **A Ditfa account.** One sign-in in the browser gives the panel your plan's models, Ditfa's own tools (web search, images and more) over MCP, and your usage. Tab autocomplete and the agent use your plan's models on Plus and above. See [ditfa.com/pricing](https://ditfa.com/pricing).
+- **Your own key.** OpenAI, Anthropic, Gemini, OpenRouter or DeepSeek. Keys live in your system keychain. No Ditfa account needed.
+- **Local models.** Point it at Ollama or LM Studio and nothing leaves your machine.
 
-## Tab autocomplete
-
-Run **Ditfa: Set Up Tab Autocomplete…** (or click the `Tab` item in the status bar). You pick a provider, add a key if it needs one, and pick a model. Choose a small, fast one: a suggestion should arrive in about a second, and the chat model is usually too slow and too costly for this.
-
-- Suggestions use the code before and after your cursor, plus short excerpts of your other open files. Turn the excerpts off with `ditfa.completion.contextFiles`.
-- With code after the cursor on the same line, a suggestion never runs past the line.
-- Local code models such as Qwen2.5-Coder or DeepSeek-Coder on Ollama use fill-in-the-middle. Everything else goes through chat completions, so any provider works.
-- It calls the provider's API directly. Signed in with Ditfa it uses your plan's models (Plus and above); otherwise a key stored in your system keychain.
-- After three failures in a row it pauses for a minute instead of hammering a provider that is down.
-
-Files such as `.env`, `.npmrc`, SSH keys and `*.pem` are never sent, and never get suggestions.
+With Ditfa as the provider, Fix with Ditfa runs through your Ditfa account: it uses a model your plan includes and counts against your plan's usage. This is rolling out with a Ditfa server update; until it reaches your account, the fix uses your key as before.
 
 ---
 
-## Reviewing changes
+## FAQ and troubleshooting
 
-When the agent proposes an edit with several hunks, each hunk has a checkbox. The engine takes a patch as a whole, so the unticked hunks are taken back out the moment the patch lands, through the editor, so <kbd>Ctrl/Cmd</kbd>+<kbd>Z</kbd> undoes it.
+**Is Ditfa Code free?**
+The extension is free and open source (Apache-2.0). You pay only for the model you use: a Ditfa plan, your own API key, or nothing at all with a local model.
 
-After an edit has landed, open **N changes** under a file to undo any hunk on its own, or the whole file. Hunks are found by their content, so this keeps working after other edits have moved the lines. If you edited the same lines since, that hunk is left alone and you are told. Restoring a checkpoint later skips what you already undid.
+**Which editors does it work in?**
+VS Code 1.90 or newer and editors built on it, such as Cursor, Windsurf and VSCodium. Install it from your editor's extension marketplace, or from the VSIX on the [GitHub releases](https://github.com/ditfa-dev/ditfa-ide/releases).
+
+**Do I need a Ditfa account?**
+No. An API key or a local model is enough. An account adds your plan's models, Ditfa's tools and voice.
+
+**Can the agent change files without asking?**
+Only if you allow it. In **Ask first** it asks before every edit and command. In **Read only** writing is blocked by the sandbox. With no folder open, Ditfa stays read-only.
+
+**How do I undo what the agent did?**
+Use **Undo** on a hunk, a file or the whole turn, or restore an earlier message as a checkpoint. Effects of commands, such as installed packages, are not undone, and the panel says so.
+
+**The panel says it cannot find or start the engine.**
+Run **Ditfa: Run Diagnostics** for a report you can read and share (it never includes key values), then **Ditfa: Restart Engine**. On a machine with no access to GitHub, copy the binary from a [release](https://github.com/ditfa-dev/ditfa-cli/releases) and use **Ditfa: Locate ditfa Binary…**.
+
+**Sign-in does not come back to my editor.**
+Some editors cannot receive the sign-in link. Copy the code from the browser page and run **Ditfa: Paste Sign-in Code**.
+
+**Fix with Ditfa says it needs a plan or a key.**
+The in-place fix needs a model it can call: a Ditfa plan with models, or your own API key for the provider you chose. **Fix with Ditfa Agent…** works with whatever the chat uses.
+
+**Tab autocomplete shows nothing.**
+It stays quiet until a provider is set. Run **Ditfa: Set Up Tab Autocomplete…** and pick a small, fast model. After three failures in a row it pauses for a minute.
+
+**Does it work offline or behind a proxy?**
+With a local model, yes. Extra environment variables for the engine, such as proxy settings, go in `ditfa.env`.
+
+**Where do I report a bug or ask for a feature?**
+Open an issue at [github.com/ditfa-dev/ditfa-ide](https://github.com/ditfa-dev/ditfa-ide/issues). Security reports: see [SECURITY.md](https://github.com/ditfa-dev/ditfa-ide/blob/main/SECURITY.md).
 
 ---
 
-## Modes
+## Privacy
+
+- Analytics are **off** by default.
+- Prompts and file contents go only to the provider you choose. Local providers keep everything on your machine.
+- Tab autocomplete sends nothing until a provider is set, and never sends files such as `.env`, `.npmrc`, SSH keys or `*.pem`.
+- Voice audio goes to Ditfa for transcription and speech and is not kept.
+- API keys live in your system keychain. Signing out turns off the keys this editor was given.
+
+---
+
+## Reference
+
+<details>
+<summary><b>Modes and access</b></summary>
 
 Two choices, side by side in the mode menu.
 
@@ -84,47 +158,10 @@ Two choices, side by side in the mode menu.
 
 Read-only is enforced by the engine's sandbox, not by a prompt. Modes and models apply to your next message, in the same conversation. Changing provider starts a new one. With no folder open, Ditfa stays read-only.
 
----
+</details>
 
-## Round table
-
-Open the round table from the composer and pick the models: your Ditfa plan, your own API keys, and local models can sit at the same table. A diverse set is suggested for you.
-
-- **Review.** Every model answers on its own. Then each critiques the others, seeing only labels (A, B, C), never names, and ranks them. The leader writes the result and keeps the disagreements. The table stops early when nobody changes their answer.
-- **Team.** The leader splits the task into parts, each part goes to the model best suited for it, a different model reviews it, and the leader puts it together.
-
-The leader is the strongest participant unless you pick one. Every model has its own live lane. A token and cost budget stops the table cleanly. When it is done, save the report to `.ditfa/round-tables/`, copy it, or hand it to the agent to implement.
-
----
-
-## Voice
-
-- **Dictation** (microphone button in the message box): speak, press ✓, and the text lands in the message box. Nothing else happens until you send it.
-- **Voice mode** (waveform button at the top of the panel): the whole panel becomes a conversation. Ditfa listens, works, and answers out loud in your language; talk over it to interrupt. By default requests go to the agent and you hear a short summary of what it did; set `ditfa.voice.target` to `assistant` for quick spoken answers that never edit files.
-
-Voice runs on your Ditfa plan, or, without signing in, on an OpenAI API key you added (Settings → Models). The microphone is recorded in the panel, or with `sox`/`ffmpeg`, or in a small local browser page, whichever works (`ditfa.voice.captureSource`).
-
----
-
-## Providers
-
-Custom providers live in `~/.ditfa/config.toml` and appear in the provider picker next to the built-in ones:
-
-```toml
-model_provider = "my-provider"
-model = "my-model"
-
-[model_providers.my-provider]
-name = "My Provider"
-base_url = "https://api.example.com/v1"
-env_key = "MY_PROVIDER_API_KEY"
-```
-
-The model menu lists what your key can actually use, fetched from the provider. Type any id into it for a model it does not list.
-
----
-
-## Commands
+<details>
+<summary><b>Commands</b></summary>
 
 | Command | Default keybinding |
 | --- | --- |
@@ -145,9 +182,29 @@ The model menu lists what your key can actually use, fetched from the provider. 
 | Ditfa: Upgrade Plan | — |
 | Ditfa: Run Diagnostics / Show Logs / Restart Engine | — |
 
----
+</details>
 
-## Settings
+<details>
+<summary><b>Custom providers</b></summary>
+
+Custom providers live in `~/.ditfa/config.toml` and appear in the provider picker next to the built-in ones:
+
+```toml
+model_provider = "my-provider"
+model = "my-model"
+
+[model_providers.my-provider]
+name = "My Provider"
+base_url = "https://api.example.com/v1"
+env_key = "MY_PROVIDER_API_KEY"
+```
+
+The model menu lists what your key can actually use, fetched from the provider. Type any id into it for a model it does not list.
+
+</details>
+
+<details>
+<summary><b>Settings</b></summary>
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
@@ -172,7 +229,7 @@ The model menu lists what your key can actually use, fetched from the provider. 
 | `ditfa.queueBehavior` | `queue` | What <kbd>Enter</kbd> does during a turn: `queue` or `steer` |
 | `ditfa.notifyOnComplete` | `unfocused` | `always`, `unfocused` or `never` |
 | `ditfa.chime` | `true` | Sound when a task finishes or needs approval |
-| `ditfa.quickFix.preview` | `true` | Show Fix with Ditfa changes before applying |
+| `ditfa.quickFix.preview` | `false` | Show Fix with Ditfa changes in the refactor preview before applying. Off, the fix applies at once with Keep, Undo and Diff |
 | `ditfa.voice.language` | `""` | Dictation and voice language; empty follows the editor |
 | `ditfa.voice.voice` | `nova` | Voice for spoken replies |
 | `ditfa.voice.target` | `agent` | Who answers in voice mode: `agent` or `assistant` |
@@ -189,9 +246,10 @@ The model menu lists what your key can actually use, fetched from the provider. 
 | `ditfa.logLevel` | `info` | Output-channel verbosity; `trace` logs raw protocol |
 | `ditfa.env` | `{}` | Extra environment variables for the `ditfa` process |
 
----
+</details>
 
-## How it works
+<details>
+<summary><b>How it works</b></summary>
 
 ```
 VS Code extension host
@@ -205,7 +263,7 @@ VS Code extension host
 
 The extension is a thin client. It spawns `ditfa app-server --listen stdio://`, completes the `initialize` handshake, and drives threads and turns over the same protocol the CLI and TUI use. All agent logic, sandboxing, and provider translation stay in Rust.
 
-The extension is built from the packages in this repository: `@ditfa-ide/protocol` (wire types), `@ditfa-ide/contract` (panel ↔ host messages), `@ditfa-ide/core` (diffs, checkpoints, completion, sessions), `@ditfa-ide/cloud` (Ditfa account, models, voice), `@ditfa-ide/roundtable`, and `@ditfa-ide/webview`. See [ARCHITECTURE.md](../../ARCHITECTURE.md).
+The extension is built from the packages in this repository: `@ditfa-ide/protocol` (wire types), `@ditfa-ide/contract` (panel ↔ host messages), `@ditfa-ide/core` (diffs, checkpoints, completion, sessions), `@ditfa-ide/cloud` (Ditfa account, models, voice), `@ditfa-ide/roundtable`, and `@ditfa-ide/webview`. See [ARCHITECTURE.md](https://github.com/ditfa-dev/ditfa-ide/blob/main/ARCHITECTURE.md).
 
 Protocol types in `packages/protocol/src/generated/` are mirrored from `ditfa-rs/app-server-protocol/schema/typescript`, so the client type-checks against the exact wire contract. Regenerate with:
 
@@ -214,39 +272,12 @@ cargo test -p ditfa-app-server-protocol   # in ditfa-cli
 DITFA_ENGINE_DIR=../ditfa-cli pnpm run sync-protocol
 ```
 
----
+</details>
 
-## Development
-
-From the repository root:
-
-```bash
-pnpm install
-pnpm run build      # bundle the extension, panel and settings panel
-pnpm run watch      # rebuild on change
-pnpm run typecheck
-pnpm test
-DITFA_E2E_BINARY=$(which ditfa) pnpm test apps/vscode/tests/e2e   # against the real engine
-```
-
-Press <kbd>F5</kbd> in VS Code to launch an Extension Development Host.
-
-To package a VSIX:
-
-```bash
-pnpm run package
-```
-
----
-
-## Privacy
-
-Analytics are **off** by default; the extension does not pass `--analytics-default-enabled` to the server. Opt in via `[analytics] enabled = true` in `config.toml` if you want them.
-
-Prompts and file contents go to whichever provider you configure. Tab autocomplete sends nothing until a provider is set, and then sends the code around your cursor, and short excerpts of other open files, to the provider you chose for it. Local providers (Ollama, LM Studio) keep everything on your machine. Voice audio goes to Ditfa for transcription and speech and is not kept. Signing out turns off the keys this editor was given.
+Building from source and contributing: see the [repository](https://github.com/ditfa-dev/ditfa-ide#readme) and [CONTRIBUTING.md](https://github.com/ditfa-dev/ditfa-ide/blob/main/CONTRIBUTING.md).
 
 ---
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](../../NOTICE). “Ditfa” and the Ditfa mark are trademarks; see [TRADEMARKS.md](../../TRADEMARKS.md).
+Apache-2.0. See [LICENSE](https://github.com/ditfa-dev/ditfa-ide/blob/main/LICENSE) and [NOTICE](https://github.com/ditfa-dev/ditfa-ide/blob/main/NOTICE). “Ditfa” and the Ditfa mark are trademarks; see [TRADEMARKS.md](https://github.com/ditfa-dev/ditfa-ide/blob/main/TRADEMARKS.md).
