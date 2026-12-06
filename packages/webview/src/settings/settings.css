@@ -1624,3 +1624,119 @@ body.vscode-high-contrast-light .moving-lines {
 .preset:focus-visible {
   border-color: var(--focus);
 }
+
+/* Plugins: tabs inside the section, like Plugins on the web. */
+.subtabs {
+  display: flex;
+  gap: 2px;
+  margin-top: -12px;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.subtab {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: -1px;
+  padding: 7px 12px 8px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+.subtab:hover {
+  color: var(--fg);
+}
+.subtab.active {
+  border-bottom-color: var(--choice);
+  color: var(--fg);
+  font-weight: 600;
+}
+.subtab:focus-visible {
+  outline: 1px solid var(--focus);
+  outline-offset: -1px;
+  border-radius: 4px 4px 0 0;
+}
+.subtab-count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--selected);
+  color: var(--fg);
+  font-size: 11px;
+  font-weight: 500;
+  text-align: center;
+}
+.tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.tab-intro {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.tab-intro p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.tab-intro .btn {
+  flex: none;
+}
+.plugin-row {
+  padding-block: 11px;
+}
+.plugin-row .row-desc:not(.status):not(.target) {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.plugin-logo {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--fg) 9%, transparent);
+  color: var(--fg);
+  font-size: 11px;
+  font-weight: 700;
+}
+.plugin-logo img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 2px;
+  background: #fff;
+  object-fit: contain;
+}
+.plugin-logo.brand {
+  background: var(--brand-cta);
+  color: var(--on-brand);
+}
+.plugin-logo .icon {
+  width: 14px;
+  height: 14px;
+}
+body.vscode-high-contrast .plugin-logo,
+body.vscode-high-contrast-light .plugin-logo {
+  border: 1px solid var(--vscode-contrastBorder);
+}
+body.vscode-high-contrast .subtab.active,
+body.vscode-high-contrast-light .subtab.active {
+  border-bottom-color: var(--vscode-contrastActiveBorder, var(--focus));
+}

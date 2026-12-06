@@ -28,7 +28,7 @@ import { parseModelValue } from "./models";
 import { PRICES_FIELD, readPriceForm } from "./preferences";
 import { isSectionId, renderNav, renderResults, renderSection, searchRows } from "./sections";
 import { MCP_PRESETS } from "./tools";
-import type { McpForm, SectionId, ViewContext } from "./view";
+import { PLUGINS_TABS, isPluginsTab, type McpForm, type PluginsTab, type SectionId, type ViewContext } from "./view";
 
 /**
  * The Settings & Profile panel.
@@ -57,6 +57,7 @@ let keyForm: { providerId: string; error: string | null } | null = null;
 let keyDraft = "";
 let mcpForm: McpForm = { name: "", transport: "stdio", target: "", editing: null };
 let skillName = "";
+let pluginsTab: PluginsTab = "connectors";
 let announceTimer = 0;
 let resultCount = 0;
 
@@ -152,7 +153,18 @@ function effective(): SettingsSnapshot | null {
 
 function viewContext(): ViewContext | null {
   const view = effective();
-  return view && { snapshot: view, busy, drafts, errors, mcpForm, skillName, confirmingRemoval, keyForm, now: Date.now() };
+  return view && {
+      snapshot: view,
+      busy,
+      drafts,
+      errors,
+      mcpForm,
+      skillName,
+      confirmingRemoval,
+      keyForm,
+      pluginsTab,
+      now: Date.now(),
+    };
 }
 
 function render(): void {
@@ -282,6 +294,11 @@ function onClick(event: MouseEvent): void {
     open(navItem.dataset.nav);
     return;
   }
+  const tab = hit("[data-plugins-tab]")?.dataset.pluginsTab;
+  if (tab !== undefined) {
+    openPluginsTab(tab);
+    return;
+  }
   const removeLanguage = hit("[data-remove-language]")?.dataset.removeLanguage;
   if (removeLanguage !== undefined) {
     const languages = effective()?.completion.disabledLanguages ?? [];
@@ -383,7 +400,7 @@ function actionFrom(element: HTMLElement): SettingsAction | null {
     case "addMcpServer":
       return serverToAdd();
     case "openConnectors":
-      return { type: action };
+      return element.dataset.connector ? { type: action, connectorId: element.dataset.connector } : { type: action };
     case "editSkill":
     case "deleteSkill":
       return element.dataset.path ? { type: action, path: element.dataset.path } : null;
@@ -442,6 +459,8 @@ function formAction(name: string, element: HTMLElement): boolean {
     const server = snapshot?.mcp.servers.find((item) => item.name === element.dataset.name);
     if (server) {
       mcpForm = { name: server.name, transport: server.transport, target: server.target, editing: server.name };
+      // Edit can be pressed in search results; the form lives on the servers tab.
+      pluginsTab = "servers";
       errors.delete("mcp-name");
       errors.delete("mcp-target");
       render();
@@ -700,6 +719,25 @@ function onKeydown(event: KeyboardEvent): void {
   if (target.closest("#nav") && ["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
     moveThroughNav(event);
   }
+  if (target.dataset.pluginsTab !== undefined && ["ArrowRight", "ArrowLeft", "Home", "End"].includes(event.key)) {
+    event.preventDefault();
+    const index = PLUGINS_TABS.indexOf(target.dataset.pluginsTab as PluginsTab);
+    const last = PLUGINS_TABS.length - 1;
+    const next =
+      event.key === "Home" ? 0 : event.key === "End" ? last : event.key === "ArrowRight" ? (index === last ? 0 : index + 1) : index <= 0 ? last : index - 1;
+    openPluginsTab(PLUGINS_TABS[next]);
+    focusField(`plugins-tab-${PLUGINS_TABS[next] ?? ""}`);
+  }
+}
+
+/** A tab inside Plugins. Like changing section, it drops a pending removal. */
+function openPluginsTab(tab: string | undefined): void {
+  if (!isPluginsTab(tab) || tab === pluginsTab) {
+    return;
+  }
+  pluginsTab = tab;
+  confirmingRemoval = null;
+  render();
 }
 
 /** Arrow keys walk the section list and open what they land on, like tabs. */

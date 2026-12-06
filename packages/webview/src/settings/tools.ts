@@ -1,6 +1,9 @@
 import type { ConnectionState } from "@ditfa-ide/contract";
 import {
+  AVAILABLE_CONNECTORS_SHOWN,
   actionKey,
+  type AccountConnector,
+  type AccountConnectors,
   type McpServer,
   type SettingsLinks,
   type SkillInfo,
@@ -11,45 +14,54 @@ import { icons } from "@ditfa-ide/webview/icons";
 import { escapeHtml } from "@ditfa-ide/webview/markdown";
 import { button, chip, data, dot, row, select, type Choice, type Field, type Tone } from "./controls";
 import { settingsIcons } from "./icons";
-import type { Group, Row, ViewContext } from "./view";
+import { PLUGINS_TABS, type Group, type PluginsTab, type Row, type ViewContext } from "./view";
 
 /** The Plugins and About sections. */
 
 const esc = escapeHtml;
 
 /**
- * Plugins: everything the agent can use. Your Ditfa account's tools and connectors (the same ones as on the web),
- * MCP servers on this computer, skills, and the project's rules.
+ * Plugins, in tabs: the Ditfa account's connectors (read-only here, managed on the web), skills, MCP servers on this
+ * computer, and the project's rules. Every tab's groups are returned, so search finds rows on tabs that are not open.
  */
 export function pluginGroups(ctx: ViewContext): Group[] {
-  const { servers } = ctx.snapshot.mcp;
   return [
-    {
-      title: "From your Ditfa account",
-      note: "The same tools and connectors as Plugins on the web. The agent here uses them through your sign-in.",
-      rows: [ditfaToolsRow(ctx), ...connectorRows(ctx)],
-    },
-    {
-      title: "MCP servers on this computer",
-      note: "Servers give the agent more tools. They run with your permissions, so add only ones you trust.",
-      rows: servers.length
-        ? servers.map((server, index) => serverRow(ctx, server, index))
-        : [
-            {
-              id: "mcp-empty",
-              html: row({ id: "mcp-empty", label: "No servers yet", description: "Pick a popular one below, or add your own." }, ""),
-              search: "mcp servers none",
-            },
-          ],
-    },
-    { title: ctx.mcpForm.editing ? `Edit ${ctx.mcpForm.editing}` : "Add a server", rows: [formRow(ctx)] },
+    ...connectorGroups(ctx),
     ...skillGroups(ctx),
-    {
-      title: "Terminal access",
-      note: "Commands run in a terminal you can see. Output Ditfa reads has obvious secrets hidden first.",
-      rows: [terminalAccessRow(ctx)],
-    },
+    ...serverGroups(ctx),
+    { title: "Project rules", tab: "rules", rows: [rulesRow(ctx)] },
   ];
+}
+
+const TAB_LABELS: Readonly<Record<PluginsTab, string>> = {
+  connectors: "Connectors",
+  skills: "Skills",
+  servers: "MCP servers",
+  rules: "Project rules",
+};
+
+/** The tab strip: real tabs (arrow keys move between them), each with how many items it holds. */
+export function pluginTabs(ctx: ViewContext): { html: string; open: PluginsTab } {
+  const open = ctx.pluginsTab;
+  const { connectors, servers } = ctx.snapshot.mcp;
+  const counts: Readonly<Record<PluginsTab, number | null>> = {
+    connectors:
+      connectors.state === "ready" && ctx.snapshot.account.signedIn ? connectors.items.filter((item) => item.connected).length : null,
+    skills: ctx.snapshot.skills.length,
+    servers: servers.length,
+    rules: null,
+  };
+  const tabs = PLUGINS_TABS.map((tab) => {
+    const selected = tab === open;
+    const count = counts[tab];
+    return (
+      `<button type="button" role="tab" class="subtab${selected ? " active" : ""}" id="plugins-tab-${tab}"` +
+      ` aria-selected="${selected}" aria-controls="plugins-panel" tabindex="${selected ? 0 : -1}"` +
+      `${data({ "plugins-tab": tab, focus: `plugins-tab-${tab}` })}>` +
+      `<span>${esc(TAB_LABELS[tab])}</span>${count ? `<span class="subtab-count">${count}</span>` : ""}</button>`
+    );
+  });
+  return { html: `<div class="subtabs" role="tablist" aria-label="Plugins">${tabs.join("")}</div>`, open };
 }
 
 /** Popular servers that start with no keys: one click fills the form. */
@@ -61,43 +73,186 @@ export const MCP_PRESETS: readonly { id: string; label: string; transport: "stdi
   { id: "fetch", label: "Fetch", transport: "stdio", target: "uvx mcp-server-fetch" },
 ];
 
-const CONNECTOR_STATUS: Readonly<Record<string, { label: string; tone: Tone }>> = {
-  ok: { label: "Connected", tone: "ok" },
-  connected: { label: "Connected", tone: "ok" },
-  needs_reconnect: { label: "Connect again on the web", tone: "warn" },
-  error: { label: "Not responding", tone: "danger" },
-};
+/** Raster logos the host inlined; anything else shows the initial. */
+const LOGO = /^data:image\/(?:png|jpeg|gif|webp|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/]+=*$/;
 
-function connectorRows(ctx: ViewContext): Row[] {
-  const { connectors } = ctx.snapshot.mcp;
-  if (!ctx.snapshot.account.signedIn || connectors === null) return [];
-  const add: Row = {
-    id: "connectors-add",
-    html: row(
-      {
-        id: "connectors-add",
-        label: connectors.length ? "Add connectors" : "Connectors",
-        description: connectors.length
-          ? "Connect more apps on the web; they show up here."
-          : "Connect GitHub, Notion, Linear and other apps on the web, and the agent here can use them too.",
-      },
-      button("Open Plugins", data({ action: "openConnectors" }), { icon: settingsIcons.external, focus: "connectors-open" }),
-    ),
-    search: "connectors connect apps add plugins web github notion linear",
+/** The connector's logo over its initial, which shows when there is no logo or it cannot be decoded. */
+function logo(connector: AccountConnector): string {
+  const initial = Array.from(connector.name.trim())[0]?.toUpperCase() ?? "?";
+  const source = connector.iconUrl !== null && LOGO.test(connector.iconUrl) ? connector.iconUrl : null;
+  return (
+    `<span class="plugin-logo" aria-hidden="true"><span>${esc(initial)}</span>` +
+    `${source ? `<img src="${esc(source)}" alt="" data-avatar />` : ""}</span>`
+  );
+}
+
+function connectorStatus(connector: AccountConnector): { label: string; tone: Tone } {
+  if (!connector.connected) return { label: "Not connected", tone: "muted" };
+  if (connector.status === "needs_reconnect") return { label: "Reconnect on the web", tone: "warn" };
+  if (connector.status === "error") return { label: "Not responding", tone: "danger" };
+  if (connector.lastError) return { label: "Last check failed", tone: "warn" };
+  return { label: "Connected", tone: "ok" };
+}
+
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+
+function connectorRow(connector: AccountConnector, index: number): Row {
+  const id = `connector-${index}`;
+  const status = connectorStatus(connector);
+  const tools = connector.connected && connector.toolCount ? plural(connector.toolCount, "tool") : "";
+  const field: Field = {
+    id,
+    label: connector.name,
+    ...(connector.description ? { description: connector.description } : {}),
+    ...(connector.connected && connector.lastError ? { error: connector.lastError } : {}),
   };
-  return [
-    ...connectors.map((connector, index): Row => {
-      const id = `connector-${index}`;
-      const status = CONNECTOR_STATUS[connector.status] ?? { label: connector.status, tone: "muted" as Tone };
-      const tools = connector.toolCount ? `${connector.toolCount} tool${connector.toolCount === 1 ? "" : "s"}` : "Connector";
-      return {
-        id,
-        html: row({ id, label: connector.name, description: tools }, "", { badge: chip(status.label, { tone: status.tone }) }),
-        search: `connector ${connector.name} ${status.label}`,
-      };
+  const manage = button(
+    connector.connected ? "Manage" : "Connect",
+    data({ action: "openConnectors", connector: connector.id }),
+    {
+      variant: "ghost",
+      icon: settingsIcons.external,
+      focus: `${id}-open`,
+      label: `${connector.connected ? "Manage" : "Connect"} ${connector.name} on the web`,
+    },
+  );
+  return {
+    id,
+    html: row(field, manage, {
+      lead: logo(connector),
+      badge: chip(status.label, { tone: status.tone }),
+      ...(tools ? { extra: `<div class="row-desc status">${dot(status.tone)}<span>${esc(tools)}</span></div>` } : {}),
+      className: "plugin-row",
     }),
-    add,
+    search: `connector ${connector.name} ${connector.description ?? ""} ${status.label}`,
+  };
+}
+
+/** The Connectors tab: what the account has under Plugins on the web. Nothing here changes it. */
+function connectorGroups(ctx: ViewContext): Group[] {
+  // Signed out, nothing from an account is shown, whatever the list says.
+  const connectors: AccountConnectors = ctx.snapshot.account.signedIn ? ctx.snapshot.mcp.connectors : { state: "signedOut" };
+  const intro: Row = {
+    id: "connectors-intro",
+    block: true,
+    html:
+      `<div class="tab-intro"><p>Connectors and tools from Plugins on your Ditfa account. The agent here uses them ` +
+      `through your sign-in. To connect, reconnect or remove one, use the web.</p>` +
+      button("Manage on the web", data({ action: "openConnectors" }), {
+        icon: settingsIcons.external,
+        focus: "connectors-manage",
+      }) +
+      `</div>`,
+    search: "plugins connectors manage web account read only",
+  };
+  const groups: Group[] = [
+    { title: "", tab: "connectors", rows: [intro] },
+    { title: "Ditfa tools", tab: "connectors", rows: [ditfaToolsRow(ctx)] },
   ];
+  if (connectors.state === "signedOut") {
+    groups.push({
+      title: "Connectors",
+      tab: "connectors",
+      rows: [
+        {
+          id: "connectors-signed-out",
+          html: row(
+            {
+              id: "connectors-signed-out",
+              label: "Sign in to see your connectors",
+              description: "GitHub, Notion, Linear and the other apps you connect on the web show up here.",
+            },
+            button("Sign in", data({ action: "signIn" }), { focus: "connectors-sign-in", busy: ctx.busy.has("signIn") }),
+          ),
+          search: "connectors sign in account",
+        },
+      ],
+    });
+    return groups;
+  }
+  if (connectors.state === "error") {
+    groups.push({
+      title: "Connectors",
+      tab: "connectors",
+      rows: [
+        {
+          id: "connectors-error",
+          html: row(
+            {
+              id: "connectors-error",
+              label: "Your connectors did not load",
+              description: "Check your connection, then try again.",
+              error: connectors.error,
+            },
+            button("Try again", data({ action: "refresh" }), {
+              icon: settingsIcons.refresh,
+              focus: "connectors-retry",
+              busy: ctx.busy.has("refresh"),
+            }),
+          ),
+          search: "connectors error failed load try again",
+        },
+      ],
+    });
+    return groups;
+  }
+  const connected = connectors.items.filter((item) => item.connected);
+  const available = connectors.items.filter((item) => !item.connected);
+  const shown = available.slice(0, AVAILABLE_CONNECTORS_SHOWN);
+  const index = new Map(connectors.items.map((item, position) => [item, position]));
+  const locked = connectors.planIncludes === false;
+  groups.push({
+    title: "Connected",
+    tab: "connectors",
+    rows: connected.length
+      ? connected.map((item) => connectorRow(item, index.get(item) ?? 0))
+      : [
+          {
+            id: "connectors-empty",
+            html: row(
+              {
+                id: "connectors-empty",
+                label: "No connectors yet",
+                description: locked
+                  ? `Your plan does not include connectors.${connectors.requiredPlan ? ` They come with ${connectors.requiredPlan} and above.` : ""}`
+                  : "Connect GitHub, Notion, Linear and other apps on the web, and the agent here can use them too.",
+              },
+              button("Browse connectors", data({ action: "openConnectors" }), {
+                icon: settingsIcons.external,
+                focus: "connectors-browse",
+              }),
+            ),
+            search: "connectors none empty browse connect apps",
+          },
+        ],
+  });
+  if (shown.length) {
+    const more = available.length - shown.length;
+    const rows = shown.map((item) => connectorRow(item, index.get(item) ?? 0));
+    if (more > 0) {
+      rows.push({
+        id: "connectors-more",
+        html: row(
+          { id: "connectors-more", label: `${plural(more, "more connector")} on the web` },
+          button("Browse all", data({ action: "openConnectors" }), {
+            variant: "ghost",
+            icon: settingsIcons.external,
+            focus: "connectors-more-open",
+          }),
+        ),
+        search: "connectors more browse all",
+      });
+    }
+    groups.push({
+      title: "Available on the web",
+      tab: "connectors",
+      note: locked
+        ? `Your plan does not include connectors.${connectors.requiredPlan ? ` Upgrade to ${connectors.requiredPlan} to connect them.` : ""}`
+        : "Not connected yet. Connect one on the web and it shows up here for the agent.",
+      rows,
+    });
+  }
+  return groups;
 }
 
 function ditfaToolsRow(ctx: ViewContext): Row {
@@ -114,19 +269,48 @@ function ditfaToolsRow(ctx: ViewContext): Row {
         : "Sign in with Ditfa to give the agent web search, media generation and your connected apps.",
   };
   const control = signedIn
-    ? button("Manage connections", data({ action: "openLink", link: "connections" }), {
-        icon: settingsIcons.external,
-        focus: `${id}-manage`,
-      })
+    ? connected
+      ? ""
+      : button("Refresh", data({ action: "refresh" }), { icon: settingsIcons.refresh, focus: `${id}-refresh`, busy: ctx.busy.has("refresh") })
     : button("Sign in", data({ action: "signIn" }), { focus: `${id}-sign-in`, busy: ctx.busy.has("signIn") });
   return {
     id,
     html: row(field, control, {
+      lead: `<span class="plugin-logo brand" aria-hidden="true">${settingsIcons.spark}</span>`,
       badge: chip(connected ? "Connected" : "Not connected", { tone: connected ? "ok" : "muted" }),
       ...(endpoint ? { extra: `<div class="row-desc"><code>${esc(endpoint)}</code></div>` } : {}),
+      className: "plugin-row",
     }),
     search: "ditfa tools web search image video connected apps connections",
   };
+}
+
+/** The MCP servers tab: servers on this computer, the form that adds or edits one, and terminal access. */
+function serverGroups(ctx: ViewContext): Group[] {
+  const { servers } = ctx.snapshot.mcp;
+  return [
+    {
+      title: "MCP servers on this computer",
+      tab: "servers",
+      note: "Servers give the agent more tools. They run with your permissions, so add only ones you trust.",
+      rows: servers.length
+        ? servers.map((server, index) => serverRow(ctx, server, index))
+        : [
+            {
+              id: "mcp-empty",
+              html: row({ id: "mcp-empty", label: "No servers yet", description: "Pick a popular one below, or add your own." }, ""),
+              search: "mcp servers none",
+            },
+          ],
+    },
+    { title: ctx.mcpForm.editing ? `Edit ${ctx.mcpForm.editing}` : "Add a server", tab: "servers", rows: [formRow(ctx)] },
+    {
+      title: "Terminal access",
+      tab: "servers",
+      note: "Commands run in a terminal you can see. Output Ditfa reads has obvious secrets hidden first.",
+      rows: [terminalAccessRow(ctx)],
+    },
+  ];
 }
 
 const TERMINAL_ACCESS: readonly (Choice & { value: TerminalAccess })[] = [
@@ -295,13 +479,18 @@ function skillGroups(ctx: ViewContext): Group[] {
       `</div></div>`,
     search: "skills new create add folder",
   };
+  const empty: Row = {
+    id: "skills-empty",
+    html: row({ id: "skills-empty", label: "No skills yet", description: "Create one below, or add a folder with a SKILL.md to ~/.ditfa/skills." }, ""),
+    search: "skills none empty",
+  };
   return [
     {
       title: "Skills",
+      tab: "skills",
       note: "A skill is a folder with a SKILL.md that teaches the agent a task. Type / in the chat to use one. Turn off the ones you do not want.",
-      rows: [...skills.map((skill, index) => skillRow(ctx, skill, index)), create],
+      rows: [...(skills.length ? skills.map((skill, index) => skillRow(ctx, skill, index)) : [empty]), create],
     },
-    { title: "Project rules", rows: [rulesRow(ctx)] },
   ];
 }
 

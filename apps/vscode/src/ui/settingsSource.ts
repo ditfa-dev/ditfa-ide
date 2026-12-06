@@ -2,17 +2,20 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 import * as vscode from "vscode";
 
-import { planLabel, usageLeft, type CloudProfile } from "@ditfa-ide/cloud";
-import type {
-  CreditUsage,
-  FeatureKey,
-  FeatureModels,
-  QuotaUsage,
-  SettingKey,
-  SettingsLinks,
-  SettingsModel,
-  SettingsProvider,
-  SettingsSnapshot,
+import { DitfaApiError, planLabel, usageLeft, type CloudConnector, type CloudProfile } from "@ditfa-ide/cloud";
+import {
+  AVAILABLE_CONNECTORS_SHOWN,
+  type AccountConnector,
+  type AccountConnectors,
+  type CreditUsage,
+  type FeatureKey,
+  type FeatureModels,
+  type QuotaUsage,
+  type SettingKey,
+  type SettingsLinks,
+  type SettingsModel,
+  type SettingsProvider,
+  type SettingsSnapshot,
 } from "@ditfa-ide/contract/settings";
 import type { DitfaController } from "@ditfa-ide/vscode/controller";
 import { readTerminalAccess, type DeviceBridgeService } from "@ditfa-ide/vscode/devices/deviceBridge";
@@ -29,6 +32,8 @@ const MEDIA_LABELS: Record<string, string> = {
   "3d": "3D models this month",
 };
 const UNLIMITED = 1_000_000;
+/** A logo that has not arrived by then is given up on for now (the initial shows) and tried again next time. */
+const ICON_TIMEOUT_MS = 5000;
 const FALLBACK_LINKS: SettingsLinks = {
   billing: "https://chat.ditfa.com/billing",
   manage: "https://chat.ditfa.com/billing",
@@ -59,6 +64,14 @@ export function planUsage(profile: Pick<CloudProfile, "usage">): CreditUsage {
 export class ControllerSettingsSource implements SettingsDataSource, vscode.Disposable {
   private readonly emitter = new vscode.EventEmitter<void>();
   private readonly subscriptions: vscode.Disposable[];
+  /**
+   * Connector logos as `data:` URIs by icon URL, kept for the session: snapshots are frequent, logos rarely change.
+   * Null is a logo the server does not have. Logos still loading are in `iconsLoading`.
+   */
+  private readonly connectorIcons = new Map<string, string | null>();
+  private readonly iconsLoading = new Set<string>();
+  /** The web's deep-link slug of each connector in the last snapshot, by connector id. */
+  private connectorSlugs = new Map<string, string>();
   readonly onDidChange = this.emitter.event;
 
   constructor(
@@ -91,7 +104,7 @@ export class ControllerSettingsSource implements SettingsDataSource, vscode.Disp
       this.controller.mcpServers().catch(() => []),
       this.controller.skills(),
       this.voices(),
-      view.signedIn ? this.controller.ditfa.cloud.connectors().catch(() => null) : Promise.resolve(null),
+      this.accountConnectors(view.signedIn),
     ]);
     const root = resolveWorkspaceRoot();
     const rulesUri = root ? vscode.Uri.joinPath(vscode.Uri.file(root), "AGENTS.md") : null;
@@ -260,9 +273,12 @@ export class ControllerSettingsSource implements SettingsDataSource, vscode.Disp
         this.emitter.fire();
         return;
       }
-      case "openConnectors":
-        await vscode.env.openExternal(vscode.Uri.parse(`${this.controller.ditfa.cloud.webUrl}/plugins?tab=connectors`));
+      case "openConnectors": {
+        const slug = action.connectorId === undefined ? undefined : this.connectorSlugs.get(action.connectorId);
+        const query = new URLSearchParams({ tab: "connectors", ...(slug ? { connector: slug } : {}) });
+        await vscode.env.openExternal(vscode.Uri.parse(`${this.controller.ditfa.cloud.webUrl}/plugins?${query.toString()}`));
         return;
+      }
       case "toggleSkill":
         await this.controller.setSkillEnabled(action.path, action.enabled);
         this.emitter.fire();
@@ -358,6 +374,70 @@ export class ControllerSettingsSource implements SettingsDataSource, vscode.Disp
   dispose(): void {
     this.emitter.dispose();
     for (const subscription of this.subscriptions) subscription.dispose();
+  }
+
+  /** The account's connectors as Plugins on the web lists them; read-only here. */
+  private async accountConnectors(signedIn: boolean): Promise<AccountConnectors> {
+    if (!signedIn) return { state: "signedOut" };
+    try {
+      const list = await this.controller.ditfa.cloud.connectors();
+      this.connectorSlugs = new Map(list.connectors.flatMap((item) => (item.slug ? [[item.id, item.slug] as const] : [])));
+      let available = 0;
+      const missing: CloudConnector[] = [];
+      const items = list.connectors.map((item): AccountConnector => {
+        // Logos only for the rows the panel lists: every connected one and the first few of the catalog.
+        const shown = item.installed || (available += 1) <= AVAILABLE_CONNECTORS_SHOWN;
+        const icon = shown && item.iconUrl ? this.connectorIcons.get(item.iconUrl) : undefined;
+        if (shown && item.iconUrl && icon === undefined) missing.push(item);
+        return {
+          id: item.id,
+          slug: item.slug,
+          name: item.name,
+          description: item.description,
+          connected: item.installed,
+          status: item.status,
+          lastError: item.lastError,
+          toolCount: item.toolCount,
+          iconUrl: icon ?? null,
+        };
+      });
+      // The list shows at once with initials; logos load behind it and one fresh snapshot brings them in.
+      void this.loadConnectorIcons(missing);
+      return {
+        state: "ready",
+        items,
+        planIncludes: list.planIncludesConnectors,
+        requiredPlan: list.requiredPlan ? planLabel(list.requiredPlan) : null,
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`Could not load the account's connectors: ${message}`);
+      return { state: "error", error: message.length > 200 ? `${message.slice(0, 200)}…` : message };
+    }
+  }
+
+  private async loadConnectorIcons(items: readonly CloudConnector[]): Promise<void> {
+    const urls = [...new Set(items.flatMap((item) => (item.iconUrl ? [item.iconUrl] : [])))].filter(
+      (url) => !this.iconsLoading.has(url),
+    );
+    if (urls.length === 0) return;
+    for (const url of urls) this.iconsLoading.add(url);
+    const loaded = await Promise.all(
+      urls.map(async (url) => {
+        try {
+          const icon = await this.controller.ditfa.cloud.connectorIcon(url, AbortSignal.timeout(ICON_TIMEOUT_MS));
+          this.connectorIcons.set(url, icon);
+          return icon !== null;
+        } catch (error) {
+          // The server has no logo (404): remember that. A timeout or a network error is tried again next time.
+          if (error instanceof DitfaApiError && error.status >= 400 && error.status < 500) this.connectorIcons.set(url, null);
+          return false;
+        } finally {
+          this.iconsLoading.delete(url);
+        }
+      }),
+    );
+    if (loaded.some(Boolean)) this.emitter.fire();
   }
 
   private terminalStatus(): Pick<SettingsSnapshot["mcp"], "terminalAccess" | "terminalBridge" | "terminalBridgeError"> {

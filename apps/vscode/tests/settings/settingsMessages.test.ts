@@ -217,6 +217,17 @@ describe("actions", () => {
     expect(action({ type: "removeMcpServer", name: "linear" })).toMatchObject({ ok: true });
     expectRefused(action({ type: "removeMcpServer", name: "nope" }), "unknown server");
   });
+
+  it("opens Plugins on the web, or one connector's page only when the snapshot lists it", () => {
+    expect(action({ type: "openConnectors" }, null)).toEqual({ ok: true, message: { type: "action", action: { type: "openConnectors" } } });
+    expect(action({ type: "openConnectors", connectorId: "github" })).toEqual({
+      ok: true,
+      message: { type: "action", action: { type: "openConnectors", connectorId: "github" } },
+    });
+    expectRefused(action({ type: "openConnectors", connectorId: "nope" }), "unknown connector");
+    expectRefused(action({ type: "openConnectors", connectorId: ["github"] }), "not a string");
+    expectRefused(action({ type: "openConnectors", connectorId: "github" }, null), "no snapshot");
+  });
 });
 
 describe("link allowlisting", () => {

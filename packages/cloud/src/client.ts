@@ -2,7 +2,7 @@ import { fetchProfile, type CloudProfile } from "./account";
 import { revokeSignIn } from "./auth";
 import { DitfaApiError, HttpClient, type HttpOptions } from "./http";
 import { streamChat, type LlmRequest, type LlmResult } from "./llm";
-import { fetchConnectors } from "./connectors";
+import { fetchConnectorIcon, fetchConnectors } from "./connectors";
 import { fetchApiModels, fetchCatalog, fetchMediaModels, type CloudCatalog, type ModelType } from "./models";
 import { fetchVoiceConfig, synthesize, transcribe, voiceSocketUrl, type VoiceConfig } from "./voice";
 
@@ -41,9 +41,14 @@ export class DitfaCloud {
     return this.authed((token) => fetchApiModels(this.http, token, signal));
   }
 
-  /** The connectors installed on the account, which the agent reaches through Ditfa tools. */
+  /** The account's connectors (connected first, then the catalog), which the agent reaches through Ditfa tools. */
   connectors(signal?: AbortSignal) {
     return this.authed((token) => fetchConnectors(this.http, token, signal));
+  }
+
+  /** A connector's logo inlined as a `data:` URI, or null. The route is public: no token is sent. */
+  connectorIcon(iconUrl: string, signal?: AbortSignal): Promise<string | null> {
+    return fetchConnectorIcon(this.http, iconUrl, signal);
   }
 
   mediaModels(type: Exclude<ModelType, "chat">, signal?: AbortSignal) {

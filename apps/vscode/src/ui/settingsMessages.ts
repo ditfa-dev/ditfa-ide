@@ -193,13 +193,23 @@ function parseAction(raw: unknown, snapshot: SettingsSnapshot | null): SettingsA
     case "signOut":
     case "useApiKey":
     case "openSkillsFolder":
-    case "openConnectors":
     case "openRules":
     case "createRules":
     case "runDoctor":
     case "showLogs":
     case "refresh":
       return { type };
+    case "openConnectors": {
+      if (raw.connectorId === undefined) {
+        return { type };
+      }
+      const connectors = snapshot?.mcp.connectors;
+      const known =
+        typeof raw.connectorId === "string" &&
+        connectors?.state === "ready" &&
+        connectors.items.some((connector) => connector.id === raw.connectorId);
+      return known ? { type, connectorId: raw.connectorId as string } : `unknown connector ${describe(raw.connectorId)}`;
+    }
     case "useLocalModel": {
       if (raw.providerId === undefined) {
         return { type };

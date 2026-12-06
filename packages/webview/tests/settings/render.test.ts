@@ -4,6 +4,7 @@ import type { SettingsSnapshot } from "@ditfa-ide/contract/settings";
 import { avatarSource } from "@ditfa-ide/webview/settings/account";
 import { featureChoices, parseModelValue } from "@ditfa-ide/webview/settings/models";
 import { renderNav, renderResults, renderSection, SECTIONS, searchRows } from "@ditfa-ide/webview/settings/sections";
+import { PLUGINS_TABS } from "@ditfa-ide/webview/settings/view";
 import { context, model, snapshot } from "./fixture";
 
 const HOSTILE = `<img src=x onerror="alert(1)">`;
@@ -29,7 +30,15 @@ function hostile(): SettingsSnapshot {
       terminalAccess: "ask",
       terminalBridge: "refused",
       terminalBridgeError: HOSTILE,
-      connectors: [{ id: HOSTILE, name: HOSTILE, status: HOSTILE, toolCount: 1, iconUrl: HOSTILE }],
+      connectors: {
+        state: "ready",
+        planIncludes: false,
+        requiredPlan: HOSTILE,
+        items: [
+          { id: HOSTILE, slug: HOSTILE, name: HOSTILE, description: HOSTILE, connected: true, status: HOSTILE, lastError: HOSTILE, toolCount: 1, iconUrl: HOSTILE },
+          { id: HOSTILE, slug: HOSTILE, name: HOSTILE, description: HOSTILE, connected: false, status: "available", lastError: null, toolCount: null, iconUrl: `data:image/png;base64,AAAA" onerror="alert(4)` },
+        ],
+      },
     },
     skills: [{ name: HOSTILE, description: HOSTILE, path: HOSTILE, enabled: true, scope: "user" }],
     rules: { projectRulesPath: HOSTILE, exists: true },
@@ -54,6 +63,11 @@ describe("rendering", () => {
     for (const section of SECTIONS) {
       const html = renderSection(ctx, section.id);
       expectInert(html, section.id);
+    }
+    for (const pluginsTab of PLUGINS_TABS) {
+      const html = renderSection({ ...ctx, pluginsTab }, "plugins");
+      expectInert(html, `plugins ${pluginsTab}`);
+      expect(html, pluginsTab).not.toContain('onerror="alert(4)');
     }
     expect(renderSection(ctx, "account")).toContain("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;");
     expectInert(renderResults(searchRows(ctx, "img"), HOSTILE), "search results");
@@ -138,37 +152,158 @@ describe("rendering", () => {
   });
 
   it("asks for a second click before removing an MCP server", () => {
-    expect(renderSection(context(), "plugins")).toContain('aria-label="Remove github"');
-    const armed = renderSection(context(snapshot(), { confirmingRemoval: "github" }), "plugins");
+    const servers = context(snapshot(), { pluginsTab: "servers" });
+    expect(renderSection(servers, "plugins")).toContain('aria-label="Remove github"');
+    const armed = renderSection({ ...servers, confirmingRemoval: "github" }, "plugins");
     expect(armed).toContain('aria-label="Confirm removing github"');
   });
 
-  it("shows account connectors, presets, and skill controls in one Plugins section", () => {
+  it("shows Plugins as tabs, and only the open tab's groups", () => {
+    const html = renderSection(context(), "plugins");
+    expect(html).toContain('role="tablist"');
+    expect(html).toContain('id="plugins-tab-connectors" aria-selected="true"');
+    expect(html).toContain('id="plugins-tab-servers" aria-selected="false"');
+    expect(html).toContain('aria-labelledby="plugins-tab-connectors"');
+    // The connectors tab does not draw the other tabs' rows.
+    expect(html).not.toContain('data-action="mcpPreset"');
+    expect(html).not.toContain('data-action="createSkill"');
+    // Counts: one connected connector, two skills, one server.
+    expect(html).toMatch(/plugins-tab-skills"[^>]*>.*?<span class="subtab-count">2<\/span>/);
+  });
+
+  it("lists the account's connectors read-only, each linking to the web", () => {
     const html = renderSection(context(), "plugins");
     expect(html).toContain("GitHub");
+    expect(html).toContain("Issues and pull requests.");
     expect(html).toContain("12 tools");
-    expect(html).toContain('data-action="openConnectors"');
+    expect(html).toContain("Connected");
+    expect(html).toContain("Available on the web");
+    expect(html).toContain("Not connected");
+    expect(html).toContain('data-action="openConnectors" data-connector="c1"');
+    expect(html).toContain('aria-label="Manage GitHub on the web"');
+    expect(html).toContain('aria-label="Connect Linear on the web"');
+    expect(html).toContain('data-focus="connectors-manage"');
+    // Nothing on this tab edits the account: no switches, no remove buttons.
+    expect(html).not.toContain('role="switch"');
+    expect(html).not.toContain("Remove");
+    // The initial stands in for a missing logo.
+    expect(html).toContain('<span class="plugin-logo" aria-hidden="true"><span>G</span></span>');
+  });
+
+  it("shows a connector logo only when it is an inlined raster image", () => {
+    const base = snapshot();
+    const items = (iconUrl: string) =>
+      snapshot({
+        mcp: {
+          ...base.mcp,
+          connectors: {
+            state: "ready",
+            planIncludes: true,
+            requiredPlan: null,
+            items: [{ id: "c1", slug: null, name: "GitHub", description: null, connected: true, status: "active", lastError: null, toolCount: null, iconUrl }],
+          },
+        },
+      });
+    expect(renderSection(context(items("data:image/png;base64,iVBORw0KGgo=")), "plugins")).toContain(
+      '<img src="data:image/png;base64,iVBORw0KGgo=" alt="" data-avatar />',
+    );
+    expect(renderSection(context(items("data:image/svg+xml;base64,PHN2Zz4=")), "plugins")).not.toContain("<img");
+    expect(renderSection(context(items("https://example.com/logo.png")), "plugins")).not.toContain("<img");
+  });
+
+  it("says why there are no connectors: signed out, failed to load, or none connected", () => {
+    const base = snapshot();
+    const withConnectors = (connectors: SettingsSnapshot["mcp"]["connectors"]) =>
+      renderSection(context(snapshot({ mcp: { ...base.mcp, connectors } })), "plugins");
+    // A snapshot that is signed out shows no account data, even if it still carries a list.
+    const stale = renderSection(context(snapshot({ account: { ...base.account, signedIn: false } })), "plugins");
+    expect(stale).toContain("Sign in to see your connectors");
+    expect(stale).not.toContain("Issues and pull requests.");
+    const signedOut = withConnectors({ state: "signedOut" });
+    expect(signedOut).toContain("Sign in to see your connectors");
+    expect(signedOut).toContain('data-focus="connectors-sign-in"');
+    const failed = withConnectors({ state: "error", error: "Request failed (502)" });
+    expect(failed).toContain("Your connectors did not load");
+    expect(failed).toContain("Request failed (502)");
+    expect(failed).toContain('data-focus="connectors-retry"');
+    const empty = withConnectors({ state: "ready", items: [], planIncludes: true, requiredPlan: null });
+    expect(empty).toContain("No connectors yet");
+    expect(empty).not.toContain("Available on the web");
+    const locked = withConnectors({ state: "ready", items: [], planIncludes: false, requiredPlan: "Plus" });
+    expect(locked).toContain("Your plan does not include connectors. They come with Plus and above.");
+  });
+
+  it("lists a few connectors that are not connected, and links to the rest", () => {
+    const base = snapshot();
+    const items = Array.from({ length: 11 }, (_, index) => ({
+      id: `a${index}`,
+      slug: null,
+      name: `App ${index}`,
+      description: null,
+      connected: false,
+      status: "available",
+      lastError: null,
+      toolCount: null,
+      iconUrl: null,
+    }));
+    const html = renderSection(
+      context(snapshot({ mcp: { ...base.mcp, connectors: { state: "ready", items, planIncludes: true, requiredPlan: null } } })),
+      "plugins",
+    );
+    expect(html).toContain("App 7");
+    expect(html).not.toContain("App 8");
+    expect(html).toContain("3 more connectors on the web");
+  });
+
+  it("keeps MCP servers manageable on their own tab, with presets and terminal access", () => {
+    const html = renderSection(context(snapshot(), { pluginsTab: "servers" }), "plugins");
     expect(html).toContain('data-action="mcpPreset"');
     expect(html).toContain('aria-label="Edit github"');
-    expect(html).toContain('data-skill-toggle="~/.ditfa/skills/release-notes/SKILL.md"');
-    expect(html).toContain('aria-label="Delete release-notes"');
+    expect(html).toContain('data-mcp-toggle="github"');
+    expect(html).toContain("Terminal access");
+    expect(html).not.toContain("GitHub</span>");
+  });
+
+  it("puts skills and project rules on their own tabs", () => {
+    const skills = renderSection(context(snapshot(), { pluginsTab: "skills" }), "plugins");
+    expect(skills).toContain('data-skill-toggle="~/.ditfa/skills/release-notes/SKILL.md"');
+    expect(skills).toContain('aria-label="Delete release-notes"');
     // Built-in skills can be turned off and read, but not deleted.
-    expect(html).not.toContain('aria-label="Delete imagegen"');
-    expect(html).toContain("Built in");
-    expect(html).toContain('data-action="createSkill"');
+    expect(skills).not.toContain('aria-label="Delete imagegen"');
+    expect(skills).toContain("Built in");
+    expect(skills).toContain('data-action="createSkill"');
+    expect(skills).not.toContain('data-focus="rules-create"');
+    const none = renderSection(context(snapshot({ skills: [] }), { pluginsTab: "skills" }), "plugins");
+    expect(none).toContain("No skills yet");
+    const rules = renderSection(context(snapshot(), { pluginsTab: "rules" }), "plugins");
+    expect(rules).toContain('data-focus="rules-create"');
+    expect(rules).not.toContain('data-action="createSkill"');
   });
 
   it("asks for a second click before deleting a skill, and turns the add form into an edit form", () => {
     const path = "~/.ditfa/skills/release-notes/SKILL.md";
-    const armed = renderSection(context(snapshot(), { confirmingRemoval: `skill:${path}` }), "plugins");
+    const armed = renderSection(context(snapshot(), { confirmingRemoval: `skill:${path}`, pluginsTab: "skills" }), "plugins");
     expect(armed).toContain('aria-label="Confirm deleting release-notes"');
     const editing = renderSection(
-      context(snapshot(), { mcpForm: { name: "github", transport: "stdio", target: "npx server-github", editing: "github" } }),
+      context(snapshot(), {
+        mcpForm: { name: "github", transport: "stdio", target: "npx server-github", editing: "github" },
+        pluginsTab: "servers",
+      }),
       "plugins",
     );
     expect(editing).toContain("Edit github");
     expect(editing).toContain("<span>Save</span>");
     expect(editing).not.toContain('data-action="mcpPreset"');
+  });
+
+  it("finds rows on Plugins tabs that are not open", () => {
+    const ids = (query: string) => searchRows(context(), query).map((hit) => hit.row.id);
+    expect(ids("github")).toContain("mcp-server-0");
+    expect(ids("github")).toContain("connector-0");
+    expect(ids("release notes")).toContain("skill-0");
+    expect(ids("agents.md")).toContain("rules");
+    // The tab strip itself is not a search result.
+    expect(renderResults(searchRows(context(), "github"), "github")).not.toContain('role="tablist"');
   });
 
   it("counts matches per section in the navigation while searching", () => {
