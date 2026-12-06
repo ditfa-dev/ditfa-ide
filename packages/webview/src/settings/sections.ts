@@ -4,7 +4,7 @@ import { settingsIcons } from "./icons";
 import { modelGroups } from "./models";
 import { agentGroups, completionGroups, roundtableGroups, voiceGroups } from "./preferences";
 import { matches, queryWords } from "./search";
-import { aboutGroups, pluginGroups } from "./tools";
+import { aboutGroups, pluginGroups, pluginTabs } from "./tools";
 import type { Group, Row, SectionId, ViewContext } from "./view";
 
 /** The sections in navigation order, and the page markup built from them. */
@@ -16,7 +16,10 @@ export interface Section {
   title: string;
   summary: string;
   icon: string;
+  /** Every group, also the ones on tabs that are not open, so search finds them all. */
   groups(ctx: ViewContext): Group[];
+  /** A tab strip under the heading; only groups without a tab or on the open one are drawn. */
+  tabs?(ctx: ViewContext): { html: string; open: string };
 }
 
 const ACCOUNT: Section = {
@@ -67,9 +70,10 @@ export const SECTIONS: readonly Section[] = [
   {
     id: "plugins",
     title: "Plugins",
-    summary: "What the agent can use: your Ditfa account's tools and connectors, MCP servers on this computer, skills and project rules.",
+    summary: "What the agent can use: your Ditfa account's connectors, skills, MCP servers on this computer and project rules.",
     icon: settingsIcons.plug,
     groups: pluginGroups,
+    tabs: pluginTabs,
   },
   {
     id: "about",
@@ -108,10 +112,18 @@ export function searchRows(ctx: ViewContext, query: string): Hit[] {
 
 export function renderSection(ctx: ViewContext, id: SectionId): string {
   const section = sectionById(id);
-  const groups = section.groups(ctx).map((group, index) => renderGroup(group, `${section.id}-${index}`, 2));
+  const tabs = section.tabs?.(ctx);
+  // Ids follow each group's place in the full list, so they stay the same whichever tab is open.
+  const groups = section
+    .groups(ctx)
+    .map((group, index) => (tabs && group.tab !== undefined && group.tab !== tabs.open ? "" : renderGroup(group, `${section.id}-${index}`, 2)))
+    .join("");
+  const body = tabs
+    ? `${tabs.html}<div class="tab-panel" role="tabpanel" id="${section.id}-panel" aria-labelledby="${section.id}-tab-${tabs.open}">${groups}</div>`
+    : groups;
   return (
     `<div class="page"><header class="page-head"><h1 id="page-title">${esc(section.title)}</h1>` +
-    `<p>${esc(section.summary)}</p></header>${groups.join("")}</div>`
+    `<p>${esc(section.summary)}</p></header>${body}</div>`
   );
 }
 

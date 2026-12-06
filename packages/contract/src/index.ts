@@ -566,6 +566,8 @@ export interface SessionHeader {
   ditfa: DitfaAccountHeader;
   /** Capabilities of the selected model, when known. */
   modelCapabilities: ModelCapabilitiesView | null;
+  /** The selected model's display name ("Claude Haiku 5.5"), when known; `model` may be an opaque id. */
+  modelLabel: string | null;
   voice: VoiceAvailability;
 }
 
@@ -775,6 +777,8 @@ export type WebviewMessage =
   | { type: "signOut" }
   /** The composer's Files item: the system file dialog, then each pick arrives as `composerAttach`. */
   | { type: "pickFiles" }
+  /** Files dropped on the composer, as file:// URIs; the extension reads images itself, so any image attaches as one. */
+  | { type: "attachDropped"; uris: string[] }
   /** The composer's Selection item: the active editor's selection, or its whole file. */
   | { type: "attachActiveEditor" }
   /** The setup screen's "Check again": probe local servers and keys anew. */

@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 
 import {
   withSetting,
+  type AccountConnector,
   type FeatureKey,
   type FeatureModels,
   type McpServer,
@@ -130,7 +131,7 @@ function applyAction(state: SettingsSnapshot, action: SettingsSourceAction, now:
         mcp: {
           ...state.mcp,
           ditfaTools: { connected: false },
-          connectors: null,
+          connectors: { state: "signedOut" },
           terminalBridge: state.mcp.terminalAccess === "off" ? "off" : "signedOut",
         },
       };
@@ -416,10 +417,18 @@ export function sampleSettings(now: number): SettingsSnapshot {
       ditfaTools: { connected: true, endpoint: "https://api.ditfa.com/mcp" },
       terminalAccess: "ask",
       terminalBridge: "connected",
-      connectors: [
-        { id: "github", name: "GitHub", status: "ok", toolCount: 26, iconUrl: null },
-        { id: "notion", name: "Notion", status: "needs_reconnect", toolCount: 14, iconUrl: null },
-      ],
+      connectors: {
+        state: "ready",
+        planIncludes: true,
+        requiredPlan: null,
+        items: [
+          connector("github", "GitHub", "Issues, pull requests and code search across your repositories.", "active", 26),
+          connector("notion", "Notion", "Search and edit pages and databases in your workspace.", "needs_reconnect", 14),
+          connector("linear", "Linear", "Create and update issues, projects and cycles.", "available", null),
+          connector("figma", "Figma", "Read frames, components and comments from your files.", "available", null),
+          connector("sentry", "Sentry", "Look up errors, stack traces and releases.", "available", null),
+        ],
+      },
     },
     skills: [
       {
@@ -469,6 +478,16 @@ function signedOutSample(): SettingsSnapshot {
       voiceMode: DEFAULT_MODEL,
     },
     roundtable: { ...signedIn.roundtable, participants: ["deepseek-chat", "llama3.1:8b"] },
-    mcp: { ...signedIn.mcp, ditfaTools: { connected: false }, terminalAccess: "off", terminalBridge: "off" },
+    mcp: {
+      ...signedIn.mcp,
+      ditfaTools: { connected: false },
+      connectors: { state: "signedOut" },
+      terminalAccess: "off",
+      terminalBridge: "off",
+    },
   };
+}
+
+function connector(id: string, name: string, description: string, status: string, toolCount: number | null): AccountConnector {
+  return { id, slug: id, name, description, connected: status !== "available", status, lastError: null, toolCount, iconUrl: null };
 }

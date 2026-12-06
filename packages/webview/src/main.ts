@@ -15,6 +15,7 @@ import type {
   RoundTableEntry,
   RoundTableMode,
   RoundTableOption,
+  SessionHeader,
   SessionState,
   SetupOption,
   SlashCommand,
@@ -153,6 +154,7 @@ const state: SessionState = {
       upgrade: null,
     },
     modelCapabilities: null,
+    modelLabel: null,
     voice: {
       dictation: false,
       conversation: false,
@@ -252,7 +254,9 @@ root.innerHTML = `
     <div class="changes" id="changes" hidden></div>
     <div class="banner" id="banner" hidden></div>
     <div class="queue" id="queue" hidden></div>
+    <div class="context-card" id="context-card" role="dialog" aria-label="Context" hidden></div>
     <div class="composer" id="composer-box">
+      <div class="drop-hint" aria-hidden="true">${icons.eyeSmall}<span>Drop images or files to attach</span><small>From the Explorer or an editor tab, hold Shift while you drop</small></div>
       <div class="chips-row" id="attachments"></div>
       <textarea id="composer" rows="1" dir="auto" placeholder="Ask Ditfa to build, explain, or fix something"></textarea>
       <div class="voice-bar" id="voice-bar" hidden></div>
@@ -266,6 +270,7 @@ root.innerHTML = `
         <button class="round send" id="send" type="button" title="Send">${icons.send}</button>
       </div>
       <div class="composer-hint" id="composer-hint" hidden></div>
+      <div class="composer-hint" id="drop-note" role="status" hidden></div>
     </div>
   </footer>
   <section class="gate" id="gate" hidden></section>
@@ -1506,9 +1511,9 @@ function renderToolbar(): void {
     caps && !caps.vision ? "Files, commands and tools. This model does not read images." : "Files, commands and tools";
 
   const model = document.getElementById("model-button") as HTMLButtonElement;
-  const name = header.model ?? header.providerLabel ?? "Model";
+  const name = modelDisplayName(header);
   const reasoning = caps?.reasoning && header.reasoningEffort ? ` · ${escapeHtml(header.reasoningEffort)}` : "";
-  model.innerHTML = `${header.model ? modelBadge(header.model, header.model, header.provider, "tiny") : ""}<span class="model-name">${escapeHtml(name)}${reasoning}</span>${icons.updown}`;
+  model.innerHTML = `${header.model ? modelBadge(header.model, header.modelLabel ?? name, header.provider, "tiny") : ""}<span class="model-name">${escapeHtml(name)}${reasoning}</span>${icons.updown}`;
   model.title = `${name}${header.providerLabel && header.providerLabel !== name ? ` (${header.providerLabel})` : ""}: change model`;
 
   const ring = document.getElementById("ring") as HTMLButtonElement;
@@ -1519,10 +1524,86 @@ function renderToolbar(): void {
     // A pie inside a thin rim: a fat stroke at half the radius fills the slice from the centre out.
     const circumference = 2 * Math.PI * 3.2;
     ring.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" class="ring-track"/><circle cx="8" cy="8" r="3.2" class="ring-fill${percent > 85 ? " high" : ""}" stroke-dasharray="${whole(circumference * 100) / 100}" stroke-dashoffset="${whole(circumference * (1 - percent / 100) * 100) / 100}"/></svg>`;
-    ring.setAttribute("aria-label", `Context ${Math.round(percent)}% full`);
-    ring.title = `${Math.round(percent)}% of context (${formatTokens(usage.used)} of ${formatTokens(usage.contextWindow ?? 0)}), ${formatTokens(usage.total)} tokens this conversation. Click to compact.`;
+    ring.setAttribute("aria-label", `Context ${Math.round(percent)}% used. Show details`);
+    ring.removeAttribute("title");
+  }
+  if (ring.hidden && contextCard) {
+    contextCard = null;
+  }
+  renderContextCard();
+}
+
+/** The context card above the composer: "hover" shows what is used, "confirm" asks before compacting. */
+let contextCard: "hover" | "confirm" | null = null;
+let contextCardTimer: ReturnType<typeof setTimeout> | undefined;
+
+function renderContextCard(): void {
+  const card = document.getElementById("context-card") as HTMLElement;
+  const usage = state.tokenUsage;
+  if (!contextCard || !usage || usage.percentUsed === null) {
+    card.hidden = true;
+    card.innerHTML = "";
+    return;
+  }
+  const percent = Math.max(0, Math.min(100, usage.percentUsed));
+  const size = usage.contextWindow ?? 0;
+  const left = Math.max(0, size - usage.used);
+  const level = percent > 85 ? " high" : percent > 60 ? " mid" : "";
+  const busy = state.turnActive;
+  const actions =
+    contextCard === "confirm"
+      ? `<div class="context-confirm">
+          <span>Compact this conversation? Earlier messages are summarized to free up space. Recent ones stay as they are.</span>
+          <div class="context-actions">
+            <button class="ghost-button" type="button" data-compact-cancel>Not now</button>
+            <button class="primary small" type="button" data-compact-confirm${busy ? " disabled" : ""}>Compact</button>
+          </div>
+          ${busy ? `<small class="context-note">Wait for the current reply to finish.</small>` : ""}
+        </div>`
+      : `<div class="context-foot"><span>${percent > 85 ? "Almost full. Compact soon to keep going." : "Ditfa compacts on its own when it fills up."}</span><button class="link" type="button" data-compact-ask>Compact now</button></div>`;
+  card.innerHTML = `
+    <div class="context-head">
+      <span class="context-title">Context</span>
+      <span class="context-percent${level}">${Math.round(percent)}% used</span>
+    </div>
+    <div class="context-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(percent)}"><span class="context-bar-fill${level}" style="width:${whole(percent * 10) / 10}%"></span></div>
+    <div class="context-stats">
+      <span><b>${formatTokens(left)}</b> left</span>
+      <span>${formatTokens(usage.used)} of ${formatTokens(size)}</span>
+      <span>${formatTokens(usage.total)} this conversation</span>
+    </div>
+    ${actions}`;
+  card.hidden = false;
+}
+
+function showContextCard(mode: "hover" | "confirm" | null): void {
+  clearTimeout(contextCardTimer);
+  if (contextCard === "confirm" && mode === "hover") {
+    return;
+  }
+  contextCard = mode;
+  renderContextCard();
+}
+
+function hideContextHoverSoon(): void {
+  clearTimeout(contextCardTimer);
+  if (contextCard === "hover") {
+    contextCardTimer = setTimeout(() => showContextCard(null), 220);
   }
 }
+
+/** The name the composer shows: the catalog's label; an opaque id (a UUID) is never shown as a name. */
+function modelDisplayName(header: Pick<SessionHeader, "model" | "modelLabel" | "providerLabel">): string {
+  if (header.modelLabel) {
+    return header.modelLabel;
+  }
+  if (header.model && !OPAQUE_ID.test(header.model)) {
+    return header.model;
+  }
+  return header.model ? "Choose a model" : (header.providerLabel ?? "Model");
+}
+
+const OPAQUE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function modeMenuRows(): ModeRow[] {
   const rows: ModeRow[] = CHAT_MODES.map((mode) => ({ kind: "mode", id: mode.id }));
@@ -1851,7 +1932,28 @@ function wireEvents(): void {
   composer.addEventListener("paste", onPaste);
 
   const box = document.getElementById("composer-box") as HTMLElement;
-  box.addEventListener("dragover", (event) => event.preventDefault());
+  const ring = document.getElementById("ring") as HTMLElement;
+  const card = document.getElementById("context-card") as HTMLElement;
+  ring.addEventListener("mouseenter", () => showContextCard("hover"));
+  ring.addEventListener("focus", () => showContextCard("hover"));
+  ring.addEventListener("mouseleave", hideContextHoverSoon);
+  ring.addEventListener("blur", hideContextHoverSoon);
+  card.addEventListener("mouseenter", () => clearTimeout(contextCardTimer));
+  card.addEventListener("mouseleave", hideContextHoverSoon);
+
+  box.addEventListener("dragover", (event) => {
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+  });
+  box.addEventListener("dragenter", (event) => {
+    event.preventDefault();
+    dragDepth += 1;
+    setDropping(true);
+  });
+  box.addEventListener("dragleave", () => {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) setDropping(false);
+  });
   box.addEventListener("drop", onDrop);
 
   // Menus and the Latest button sit above the footer, so they follow its height as the composer grows.
@@ -1872,6 +1974,11 @@ function wireEvents(): void {
 
 function onRootKey(event: KeyboardEvent): void {
   const target = event.target as HTMLElement;
+  if (event.key === "Escape" && contextCard) {
+    event.preventDefault();
+    showContextCard(null);
+    return;
+  }
   if (event.key === "Escape" && root.classList.contains("voice-open")) {
     event.preventDefault();
     voiceSetup = null;
@@ -2057,20 +2164,74 @@ function onPaste(event: ClipboardEvent): void {
   }
 }
 
+/** Drop data VS Code and the OS put on a drag, in the order they are trusted. */
+const URI_LIST_TYPES = ["application/vnd.code.uri-list", "text/uri-list"];
+const IMAGE_NAME = /\.(png|jpe?g|gif|webp)$/i;
+
+function droppedUris(data: DataTransfer | null): string[] {
+  if (!data) {
+    return [];
+  }
+  const uris = new Set<string>();
+  for (const type of URI_LIST_TYPES) {
+    const raw = data.getData(type);
+    if (!raw) continue;
+    let lines: string[];
+    try {
+      // The editor's own list is JSON; the standard one is a line per URI, # lines are comments.
+      lines = raw.trim().startsWith("[") ? (JSON.parse(raw) as string[]) : raw.split(/\r?\n/);
+    } catch {
+      lines = raw.split(/\r?\n/);
+    }
+    for (const line of lines) {
+      const uri = String(line).trim();
+      if (uri && !uri.startsWith("#") && /^[a-z][a-z0-9+.-]*:\/\//i.test(uri)) uris.add(uri);
+    }
+  }
+  return [...uris];
+}
+
 function onDrop(event: DragEvent): void {
   event.preventDefault();
-  const list = event.dataTransfer?.getData("text/uri-list") ?? "";
-  for (const line of list.split(/\r?\n/)) {
-    if (line.startsWith("file://")) {
-      const path = decodeURIComponent(line.replace(/^file:\/\//, ""));
-      addAttachment({ kind: "file", path, label: path.split("/").pop() ?? path });
-    }
+  setDropping(false);
+  const data = event.dataTransfer;
+  const uris = droppedUris(data);
+  // Files that come with their bytes (from the OS, or a picture dragged from a page) are read here;
+  // the rest go to the extension, which reads images from disk and attaches files by path.
+  const files = [...(data?.files ?? [])];
+  const imageFiles = files.filter((file) => file.type.startsWith("image/") || IMAGE_NAME.test(file.name));
+  const tooBig = imageFiles.filter((file) => file.size > IMAGE_LIMIT_BYTES);
+  for (const file of imageFiles) {
+    if (file.size <= IMAGE_LIMIT_BYTES) attachImage(file);
   }
-  for (const file of event.dataTransfer?.files ?? []) {
-    if (file.type.startsWith("image/") && file.size <= IMAGE_LIMIT_BYTES) {
-      attachImage(file);
-    }
+  const read = new Set(imageFiles.map((file) => file.name));
+  const rest = uris.filter((uri) => !read.has(decodeURIComponent(uri.split("/").pop() ?? "")));
+  if (rest.length > 0) {
+    vscode.postMessage({ type: "attachDropped", uris: rest });
   }
+  if (tooBig.length > 0) {
+    flashComposerHint(`${tooBig[0]?.name ?? "That image"} is over 8 MB, so it was not added.`);
+  } else if (uris.length === 0 && files.length > 0 && imageFiles.length === 0) {
+    flashComposerHint("Only images can be dropped from outside the editor. Drag files from the Explorer with Shift held.");
+  }
+}
+
+let dragDepth = 0;
+function setDropping(on: boolean): void {
+  if (!on) dragDepth = 0;
+  document.getElementById("composer-box")?.classList.toggle("dropping", on);
+}
+
+function flashComposerHint(text: string): void {
+  const hint = document.getElementById("drop-note") as HTMLElement;
+  hint.textContent = text;
+  hint.hidden = false;
+  setTimeout(() => {
+    if (hint.textContent === text) {
+      hint.hidden = true;
+      hint.textContent = "";
+    }
+  }, 5000);
 }
 
 function attachImage(file: File): void {
@@ -2202,8 +2363,13 @@ function onClick(event: MouseEvent): void {
       renderPopover();
       vscode.postMessage({ type: "requestModels" });
     }
-  } else if (hit("#ring")) {
+  } else if (hit("#ring") || hit("[data-compact-ask]")) {
+    showContextCard(contextCard === "confirm" && hit("#ring") ? null : "confirm");
+  } else if (hit("[data-compact-confirm]")) {
+    showContextCard(null);
     vscode.postMessage({ type: "slashCommand", id: "compact" });
+  } else if (hit("[data-compact-cancel]")) {
+    showContextCard(null);
   } else if (hit("#jump")) {
     scrollToBottom();
     updateJump();

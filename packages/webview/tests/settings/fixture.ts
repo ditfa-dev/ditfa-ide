@@ -99,7 +99,15 @@ export function snapshot(overrides: Partial<SettingsSnapshot> = {}): SettingsSna
       ditfaTools: { connected: true },
       terminalAccess: "ask",
       terminalBridge: "connected",
-      connectors: [{ id: "c1", name: "GitHub", status: "ok", toolCount: 12, iconUrl: null }],
+      connectors: {
+        state: "ready",
+        planIncludes: true,
+        requiredPlan: null,
+        items: [
+          { id: "c1", slug: "github", name: "GitHub", description: "Issues and pull requests.", connected: true, status: "active", lastError: null, toolCount: 12, iconUrl: null },
+          { id: "c2", slug: "linear", name: "Linear", description: "Issues and projects.", connected: false, status: "available", lastError: null, toolCount: null, iconUrl: null },
+        ],
+      },
     },
     skills: [
       { name: "release-notes", description: "Drafts release notes.", path: "~/.ditfa/skills/release-notes/SKILL.md", enabled: true, scope: "user" },
@@ -121,6 +129,7 @@ export function context(state: SettingsSnapshot = snapshot(), overrides: Partial
     skillName: "",
     confirmingRemoval: null,
     keyForm: null,
+    pluginsTab: "connectors",
     now: NOW,
     ...overrides,
   };

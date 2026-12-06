@@ -242,22 +242,49 @@ export type TerminalAccess = "off" | "ask" | "allow";
  */
 export type TerminalBridgeState = "off" | "signedOut" | "connecting" | "connected" | "standby" | "refused";
 
-/** A connector installed on the Ditfa account (Plugins on the web); the agent reaches it through Ditfa tools. */
+/**
+ * A connector on the Ditfa account (Plugins → Connectors on the web): connected ones, which the agent reaches through
+ * Ditfa tools, and the rest of the catalog, which can only be connected on the web. Read-only here.
+ */
 export interface AccountConnector {
   id: string;
+  /** The web's deep-link key; the host builds the link from it. */
+  slug: string | null;
   name: string;
-  /** `ok`, `needs_reconnect`, `error`, … as the web reports it. */
+  description: string | null;
+  /** Connected to the account. */
+  connected: boolean;
+  /** `active`, `needs_reconnect`, … as the web reports it; `available` when not connected. */
   status: string;
+  /** Why the last check failed, for a connected one. */
+  lastError: string | null;
   toolCount: number | null;
+  /** The logo, inlined by the host as a raster `data:` URI; null shows the initial instead. */
   iconUrl: string | null;
 }
+
+/** How many of the catalog's not-connected connectors the panel lists; the rest are a link to the web. */
+export const AVAILABLE_CONNECTORS_SHOWN = 8;
+
+/** What the panel knows about the account's connectors. */
+export type AccountConnectors =
+  | { state: "signedOut" }
+  /** The list could not be read; `error` says why. */
+  | { state: "error"; error: string }
+  | {
+      state: "ready";
+      /** Connected first, then the rest of the catalog. */
+      items: AccountConnector[];
+      /** False when the plan does not include connectors; null when the server did not say. */
+      planIncludes: boolean | null;
+      requiredPlan: string | null;
+    };
 
 export interface McpSettings {
   servers: McpServer[];
   /** The Ditfa account's own tools: web search, media and connected apps. */
   ditfaTools: { connected: boolean; endpoint?: string };
-  /** The account's connectors; null when signed out or the list could not be read. */
-  connectors: AccountConnector[] | null;
+  connectors: AccountConnectors;
   terminalAccess: TerminalAccess;
   terminalBridge: TerminalBridgeState;
   terminalBridgeError?: string;
@@ -365,7 +392,8 @@ export type SettingsAction =
   | { type: "deleteSkill"; path: string }
   /** A new user skill (`~/.ditfa/skills/<name>/SKILL.md`), opened to write. */
   | { type: "createSkill"; name: string }
-  | { type: "openConnectors" }
+  /** Plugins on the web; with a connector, that connector's page (it must be in the snapshot). */
+  | { type: "openConnectors"; connectorId?: string }
   | { type: "openRules" }
   | { type: "createRules" }
   | { type: "runDoctor" }
@@ -405,6 +433,8 @@ export function actionKey(action: SettingsAction): string {
       return `${action.type}:${action.name}`;
     case "openLink":
       return `${action.type}:${action.url}`;
+    case "openConnectors":
+      return action.connectorId === undefined ? action.type : `${action.type}:${action.connectorId}`;
     default:
       return action.type;
   }

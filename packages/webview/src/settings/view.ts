@@ -15,6 +15,14 @@ export type SectionId =
   | "plugins"
   | "about";
 
+/** The tabs inside Plugins. */
+export const PLUGINS_TABS = ["connectors", "skills", "servers", "rules"] as const;
+export type PluginsTab = (typeof PLUGINS_TABS)[number];
+
+export function isPluginsTab(value: unknown): value is PluginsTab {
+  return typeof value === "string" && (PLUGINS_TABS as readonly string[]).includes(value);
+}
+
 /** The add-server form keeps its text here, so a snapshot arriving mid-typing does not wipe it. */
 export interface McpForm {
   name: string;
@@ -40,6 +48,8 @@ export interface ViewContext {
   confirmingRemoval: string | null;
   /** The provider whose key form is open, and the reason its last key was refused. */
   keyForm: { providerId: string; error: string | null } | null;
+  /** The open tab inside Plugins. Search still covers every tab. */
+  pluginsTab: PluginsTab;
   now: number;
 }
 
@@ -58,4 +68,6 @@ export interface Group {
   title: string;
   note?: string;
   rows: Row[];
+  /** In a section with tabs, the tab that shows the group. */
+  tab?: PluginsTab;
 }

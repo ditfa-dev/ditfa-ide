@@ -140,15 +140,32 @@ export class VoiceService implements vscode.Disposable {
       await this.useMicrophone(this.browserMic());
       return;
     }
-    // The panel tries first; silence or a refusal moves on to the next source.
+    if (preferred === "panel") {
+      this.deps.post({ type: "voiceCapture", capture: true });
+      this.waitingForPanel = setTimeout(() => void this.fallback(), 2500);
+      return;
+    }
+    // The machine's recorder first: it starts at once and needs no window. VS Code refuses the microphone to
+    // panels, so asking the panel first only made every start wait for that refusal.
+    const system = await systemMicrophone();
+    if (system.problem) this.deps.logger.warn(`system recorder: ${system.problem}`);
+    if (!this.view.active || this.mic) return;
+    if (system.mic) {
+      await this.useMicrophone(system.mic);
+      return;
+    }
     this.deps.post({ type: "voiceCapture", capture: true });
-    this.waitingForPanel = setTimeout(() => void this.fallback(), 2500);
+    this.waitingForPanel = setTimeout(() => void this.fallback(true), 1500);
   }
 
-  private async fallback(): Promise<void> {
+  private async fallback(systemTried = false): Promise<void> {
     clearTimeout(this.waitingForPanel);
     if (!this.view.active || this.mic || this.view.source === "panel") return;
     this.deps.post({ type: "voiceCapture", capture: false });
+    if (systemTried) {
+      await this.useMicrophone(this.browserMic());
+      return;
+    }
     const system = await systemMicrophone();
     if (system.problem) this.deps.logger.warn(`system recorder: ${system.problem}`);
     if (!this.view.active || this.mic) return;

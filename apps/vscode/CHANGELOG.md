@@ -5,6 +5,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.2.0] — 2026-12-06
+
+### Fixed
+
+- **Images drop into the composer.** An image dragged from Finder, a web page, the Explorer or an editor tab now attaches as an image the model can see, not as a path. Files and folders from the Explorer attach as before. The composer outlines itself while you drag, and says when a dropped image is over 8 MB. VS Code only lets a panel take a drop from the Explorer or an editor tab while you hold Shift.
+- **Dictation and voice mode start right away.** They now record with the computer's own recorder (sox or ffmpeg) first, instead of waiting on the panel's microphone, which VS Code always refuses. A short phrase taken for a language Ditfa Voice does not transcribe no longer fails dictation (needs the matching Ditfa speech update).
+- **The model button shows the model you chose.** Picking a Ditfa model showed its internal id and the Ditfa logo; it now shows the model's own name and logo, also after a restart.
+
+### Changed
+
+- **Context, on hover.** Hovering the context gauge opens a card above the composer with how much is used, how much is left and this conversation's tokens. Clicking it no longer compacts at once: the card asks first, with **Compact** and **Not now**.
+- **Voice mode looks like Ditfa.** The orb is Ditfa's blue and glows with your voice.
+
+- **Plugins has tabs.** Settings → Plugins is now split into **Connectors**, **Skills**, **MCP servers** and **Project rules**, like Plugins on the web. Search still finds everything on every tab.
+  - **Connectors** lists what your Ditfa account has under Plugins on the web: the apps you connected, with their logo, a short description and whether they are connected or need reconnecting, and a few more you can connect. It is read-only here; **Manage** and **Connect** open that connector on the web, and **Manage on the web** opens Plugins. If the list cannot load, the tab says so and offers **Try again**.
+  - **MCP servers** keeps your local servers manageable as before (switch, edit, remove, add), with terminal access below them.
+
 ## [1.1.0] — 2026-12-05
 
 ### Added

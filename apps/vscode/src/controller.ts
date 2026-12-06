@@ -150,6 +150,8 @@ export class DitfaController implements vscode.Disposable {
   private readonly queue = new MessageQueue<QueuedPayload>();
   /** Capabilities of the models the last catalog listed, for the composer's controls. */
   private readonly modelCaps = new Map<string, ModelCapabilitiesView>();
+  /** Display names of models seen in a catalog, kept across restarts so the composer never shows a bare id. */
+  private modelLabels: Record<string, string> = {};
   /** The first Ditfa model the plan includes: what quick fixes and Tab use before a model is picked. */
   private defaultDitfaModel: string | null = null;
   /** The plan has none of Ditfa's models (all locked): the panel offers an upgrade or another provider. */
@@ -1407,10 +1409,18 @@ export class DitfaController implements vscode.Disposable {
   }
 
   private rememberCapabilities(models: ModelChoice[]): void {
+    let labelsChanged = false;
     for (const model of models) {
       if (model.capabilities) {
         this.modelCaps.set(model.id, model.capabilities);
       }
+      if (model.label && model.label !== model.id && this.knownModelLabels()[model.id] !== model.label) {
+        this.modelLabels = { ...this.knownModelLabels(), [model.id]: model.label };
+        labelsChanged = true;
+      }
+    }
+    if (labelsChanged) {
+      void this.context.globalState.update(MODEL_LABELS_KEY, this.modelLabels);
     }
     this.pushHeader();
   }
@@ -2107,8 +2117,19 @@ export class DitfaController implements vscode.Disposable {
       needsSetup: this.connectionState === "ready" && !this.providerReady,
       ditfa: this.ditfaHeader(),
       modelCapabilities: model ? (this.modelCaps.get(model) ?? null) : null,
+      modelLabel: model ? (this.knownModelLabels()[model] ?? null) : null,
       voice: this.voiceAvailability(),
     };
+  }
+
+  private knownModelLabels(): Record<string, string> {
+    if (Object.keys(this.modelLabels).length === 0) {
+      const stored = this.context.globalState.get<Record<string, string>>(MODEL_LABELS_KEY);
+      if (stored && typeof stored === "object") {
+        this.modelLabels = { ...stored };
+      }
+    }
+    return this.modelLabels;
   }
 
   private pushHeader(): void {
@@ -2134,6 +2155,8 @@ export class DitfaController implements vscode.Disposable {
     return version.version ?? "0.0.0";
   }
 }
+
+const MODEL_LABELS_KEY = "ditfa.modelLabels";
 
 async function readText(path: string): Promise<string | null> {
   try {

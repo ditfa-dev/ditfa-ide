@@ -65,4 +65,4 @@ export {
   type SpeechBackend,
   type SpokenAudio,
 } from "./speech";
-export { fetchConnectors, type CloudConnector } from "./connectors";
+export { fetchConnectorIcon, fetchConnectors, type CloudConnector, type CloudConnectorList } from "./connectors";

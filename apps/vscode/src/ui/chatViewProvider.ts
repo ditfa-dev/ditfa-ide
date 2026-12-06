@@ -121,6 +121,31 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   /** Attaches context to the composer, revealing the panel first. */
+  /** A file, folder or image as the composer attaches it: an image goes in as one, read here, so the model sees it. */
+  private async attachUri(uri: vscode.Uri): Promise<void> {
+    const stat = await vscode.workspace.fs.stat(uri).then(
+      (value) => value,
+      () => null,
+    );
+    if (!stat) {
+      return;
+    }
+    const label = uri.path.split("/").pop() ?? uri.fsPath;
+    const path = vscode.workspace.getWorkspaceFolder(uri) ? vscode.workspace.asRelativePath(uri, false) : uri.fsPath;
+    const mime = imageMime(label);
+    if (mime && !(stat.type & vscode.FileType.Directory) && stat.size <= IMAGE_LIMIT_BYTES) {
+      const bytes = await vscode.workspace.fs.readFile(uri).then(
+        (value) => value,
+        () => null,
+      );
+      if (bytes) {
+        this.attachToComposer({ kind: "image", path, label, dataUrl: `data:${mime};base64,${Buffer.from(bytes).toString("base64")}` });
+        return;
+      }
+    }
+    this.attachToComposer({ kind: stat.type & vscode.FileType.Directory ? "folder" : "file", path, label });
+  }
+
   attachToComposer(attachment: ContextAttachment): void {
     this.reveal();
     this.deliver({ type: "composerAttach", attachment });
@@ -407,15 +432,22 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           openLabel: "Attach",
         });
         for (const uri of picked ?? []) {
-          const stat = await vscode.workspace.fs.stat(uri).then(
-            (value) => value,
-            () => null,
-          );
-          this.attachToComposer({
-            kind: stat && stat.type & vscode.FileType.Directory ? "folder" : "file",
-            path: vscode.workspace.getWorkspaceFolder(uri) ? vscode.workspace.asRelativePath(uri, false) : uri.fsPath,
-            label: uri.path.split("/").pop() ?? uri.fsPath,
-          });
+          await this.attachUri(uri);
+        }
+        break;
+      }
+
+      case "attachDropped": {
+        for (const raw of message.uris.slice(0, 20)) {
+          let uri: vscode.Uri;
+          try {
+            uri = vscode.Uri.parse(raw, true);
+          } catch {
+            continue;
+          }
+          if (uri.scheme === "file" || uri.scheme === "vscode-remote" || uri.scheme === "vscode-userdata") {
+            await this.attachUri(uri);
+          }
         }
         break;
       }
@@ -547,4 +579,19 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   </body>
 </html>`;
   }
+}
+
+/** Images a model can read, by extension: the same as the composer accepts from a paste. */
+const IMAGE_LIMIT_BYTES = 8_000_000;
+const IMAGE_TYPES: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+};
+
+export function imageMime(name: string): string | null {
+  const extension = name.toLowerCase().split(".").pop() ?? "";
+  return IMAGE_TYPES[extension] ?? null;
 }
