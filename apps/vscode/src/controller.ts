@@ -37,6 +37,8 @@ import type { JsonValue } from "@ditfa-ide/protocol/generated/serde_json/JsonVal
 import { MessageQueue } from "@ditfa-ide/core/session/messageQueue";
 import { IMPLEMENT_PLAN_PROMPT, modeNote, planFileName } from "@ditfa-ide/core/session/modes";
 import { connectedAppsKey, connectedAppsNote, type ConnectedApp } from "@ditfa-ide/core/session/connectors";
+import { ADVISOR_TOOL_SPEC, advisorNote, contextLimits, questionsNote, type AdvisorChoice } from "@ditfa-ide/core/session/advisor";
+import { AdvisorService, advisorOptions } from "@ditfa-ide/vscode/session/advisorService";
 import { buildUserInput, type ActiveFileContext } from "@ditfa-ide/core/session/promptContext";
 import { ThreadSession, type TurnOptions } from "@ditfa-ide/vscode/session/threadSession";
 import { TranscriptStore } from "@ditfa-ide/core/session/transcriptStore";
@@ -45,6 +47,7 @@ import type {
   ActiveEditorInfo,
   ChatEntry,
   ChatMode,
+  RoundTableOption,
   ConnectionState,
   ContextAttachment,
   ErrorAction,
@@ -100,6 +103,7 @@ const BUILTIN_COMMANDS: SlashCommand[] = [
   { id: "new", label: "new", detail: "Start a new conversation", kind: "builtin" },
   { id: "review", label: "review", detail: "Review uncommitted changes", kind: "builtin" },
   { id: "compact", label: "compact", detail: "Summarize the conversation to free up context", kind: "builtin" },
+  { id: "advisor", label: "advisor", detail: "Pick a stronger model the agent consults when it is stuck", kind: "builtin" },
   { id: "undo", label: "undo", detail: "Undo the last turn's file changes", kind: "builtin" },
   { id: "doctor", label: "doctor", detail: "Run diagnostics", kind: "builtin" },
 ];
@@ -159,6 +163,7 @@ export class DitfaController implements vscode.Disposable {
   readonly ditfa: DitfaAccount;
   /** Several models on one motion; their result goes to the agent, never straight to files. */
   readonly roundTable: RoundTableService;
+  readonly advisor: AdvisorService;
   private ditfaSignedIn = false;
   private voiceConfig: VoiceConfig | null = null;
   private readonly queue = new MessageQueue<QueuedPayload>();
@@ -194,6 +199,9 @@ export class DitfaController implements vscode.Disposable {
   private readonly editorEmitter = new vscode.EventEmitter<ActiveEditorInfo | null>();
   private readonly queueEmitter = new vscode.EventEmitter<{ queue: QueuedMessage[]; paused: boolean }>();
   private readonly chimeEmitter = new vscode.EventEmitter<void>();
+  private readonly openAdvisorEmitter = new vscode.EventEmitter<void>();
+  /** An advisor picked before the conversation's first message, for the thread that message starts. */
+  private pendingAdvisor: AdvisorChoice | null = null;
 
   /** Fires when the whole state should be re-pushed (connect, reset, new thread). */
   readonly onDidResetState = this.stateEmitter.event;
@@ -208,6 +216,8 @@ export class DitfaController implements vscode.Disposable {
   readonly onDidChangeQueue = this.queueEmitter.event;
   /** A turn finished while the panel was on screen: play the short sound, if it is enabled. */
   readonly onDidChime = this.chimeEmitter.event;
+  /** /advisor was run: the panel opens its picker. */
+  readonly onDidOpenAdvisor = this.openAdvisorEmitter.event;
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -237,6 +247,11 @@ export class DitfaController implements vscode.Disposable {
       },
       // The work goes to the agent in Agent mode for this one message; the user's chosen mode stays as it is.
       implement: (prompt) => this.send(prompt, [], null, false, "queue", "agent"),
+    });
+    this.advisor = new AdvisorService({
+      state: context.workspaceState,
+      logger,
+      consult: (ref, system, messages, signal) => this.roundTable.consult(ref, system, messages, signal),
     });
     this.store = new TranscriptStore(join(context.globalStorageUri.fsPath, "transcripts"), logger);
     this.introduceAutoMode();
@@ -452,6 +467,7 @@ export class DitfaController implements vscode.Disposable {
   async deleteThread(threadId: string): Promise<void> {
     await this.client?.request("thread/delete", { threadId });
     await this.store.remove(threadId);
+    await this.advisor.forget(threadId);
     if (this.session?.threadId === threadId) {
       await this.newThread();
     }
@@ -486,9 +502,17 @@ export class DitfaController implements vscode.Disposable {
     const note = modeNote(mode);
     const apps = await this.syncConnectedApps(session.threadId);
     const appsNote = apps.length ? connectedAppsNote(DITFA_TOOLS_SERVER, apps) : null;
+    // A new chat's first message starts the thread with the advisor tool; an older thread may not have it.
+    const advisor = !session.threadId
+      ? this.pendingAdvisor
+      : this.advisor.hasTool(session.threadId)
+        ? this.advisor.get(session.threadId)
+        : null;
     const input = buildUserInput(text, attachments, active, skill, [
       ...session.takeNotes(),
       ...(note ? [note] : []),
+      questionsNote(),
+      ...(advisor ? [advisorNote(advisor)] : []),
       ...(appsNote ? [appsNote] : []),
     ]);
     const labels = attachments.map((item) => item.label);
@@ -528,7 +552,7 @@ export class DitfaController implements vscode.Disposable {
     try {
       await this.refuseShadowedProvider(mode);
       if (!session.threadId) {
-        await session.start(this.effectiveSettings(mode), resolveWorkspaceRoot(), this.threadConfig());
+        await this.startThread(session, mode);
         this.markToolsFresh(session.threadId);
         await this.rememberThread(session.threadId);
       }
@@ -846,6 +870,7 @@ export class DitfaController implements vscode.Disposable {
 
   /** Stop means stop: a turn that does not end promptly loses its engine. */
   async interrupt(): Promise<void> {
+    this.advisor.cancelAll();
     const session = this.session;
     if (!session?.turnActive) {
       return;
@@ -884,6 +909,9 @@ export class DitfaController implements vscode.Disposable {
         break;
       case "compact":
         await this.compact();
+        break;
+      case "advisor":
+        this.openAdvisorEmitter.fire();
         break;
       case "undo": {
         const turnId = this.session?.latestTurnId;
@@ -1679,6 +1707,8 @@ export class DitfaController implements vscode.Disposable {
     this.editorEmitter.dispose();
     this.queueEmitter.dispose();
     this.chimeEmitter.dispose();
+    this.openAdvisorEmitter.dispose();
+    this.advisor.cancelAll();
     for (const subscription of this.subscriptions) {
       subscription.dispose();
     }
@@ -1688,7 +1718,7 @@ export class DitfaController implements vscode.Disposable {
     await this.connect();
     const session = this.session;
     if (session && !session.threadId) {
-      await session.start(this.effectiveSettings(), resolveWorkspaceRoot(), this.threadConfig());
+      await this.startThread(session);
       await this.rememberThread(session.threadId);
     }
   }
@@ -1767,7 +1797,9 @@ export class DitfaController implements vscode.Disposable {
     const account = new AccountManager(client, this.logger);
     const providers = new ProviderRegistry(client, this.logger, () => this.customProviders.providerInfos());
 
-    client.setServerRequestHandler((request) => approvals.handle(request));
+    client.setServerRequestHandler((request) =>
+      request.method === "item/tool/call" ? this.advisor.handleCall(request.params) : approvals.handle(request),
+    );
 
     this.session = session;
     this.approvals = approvals;
@@ -2066,8 +2098,65 @@ export class DitfaController implements vscode.Disposable {
    * providers are defined for every thread, so one on any of them can start or resume.
    */
   private threadConfig(): Record<string, JsonValue> | null {
-    const config = { ...this.ditfa.toolsConfig(), ...customProviderConfig(this.customProviders.list()) };
+    const config: Record<string, JsonValue> = {
+      ...this.ditfa.toolsConfig(),
+      ...customProviderConfig(this.customProviders.list()),
+      ...this.contextConfig(),
+    };
     return Object.keys(config).length > 0 ? config : null;
+  }
+
+  /**
+   * Up to a 500K window for the thread's model, with auto-compaction at 90% of it, so the "compact soon" card has
+   * room to show first. Never more than the model's listing says it takes.
+   */
+  private contextConfig(): Record<string, JsonValue> {
+    const settings = this.effectiveSettings();
+    const model = settings.model || this.session?.snapshot().context?.model || this.configuredModel;
+    // Before the model list has loaded nothing is known about the model: the engine's default is the safe choice.
+    const caps = model ? this.modelCaps.get(model) : undefined;
+    if (!caps) return {};
+    const limits = contextLimits(caps.contextWindow, settings.provider === "ditfa");
+    return limits ? { model_context_window: limits.window, model_auto_compact_token_limit: limits.compactAt } : {};
+  }
+
+  /** A new thread, with the advisor tool (tools are fixed when a thread starts). */
+  private async startThread(session: ThreadSession, mode?: ChatMode): Promise<void> {
+    await session.start(this.effectiveSettings(mode), resolveWorkspaceRoot(), this.threadConfig(), [ADVISOR_TOOL_SPEC as unknown as JsonValue]);
+    await this.advisor.markToolThread(session.threadId);
+    // An advisor picked in a blank chat belongs to the thread its first message creates.
+    if (this.pendingAdvisor && session.threadId) {
+      await this.advisor.set(session.threadId, this.pendingAdvisor);
+      this.pendingAdvisor = null;
+    }
+  }
+
+  /** The models the advisor can be. */
+  async advisorChoices(): Promise<{ options: RoundTableOption[]; error: string | null }> {
+    const { options, error } = await this.roundTable.options(true);
+    const needsEngine = (provider: string) => {
+      const record = this.customProviders.find(provider);
+      return !!record && (record.wireApi === "responses" || record.headerNames.length > 0 || Object.keys(record.query).length > 0);
+    };
+    return { options: advisorOptions(options, needsEngine), error };
+  }
+
+  /** Sets (or clears) this conversation's advisor. */
+  async setAdvisor(ref: string | null): Promise<void> {
+    const threadId = this.session?.threadId ?? null;
+    let choice: AdvisorChoice | null = null;
+    if (ref) {
+      const { options } = await this.roundTable.options(false);
+      const option = options.find((candidate) => candidate.ref === ref);
+      if (!option) {
+        void vscode.window.showWarningMessage("That model is not reachable now. Pick another advisor.");
+        return;
+      }
+      choice = { ref: option.ref, label: option.label, providerLabel: option.providerLabel };
+    }
+    if (threadId) await this.advisor.set(threadId, choice);
+    else this.pendingAdvisor = choice;
+    this.pushHeader();
   }
 
   /** Sign-in or sign-out changes the keys the engine runs with, so it restarts with the new environment. */
@@ -2327,6 +2416,8 @@ export class DitfaController implements vscode.Disposable {
       modelCapabilities: model ? (this.modelCaps.get(model) ?? null) : null,
       modelLabel: model ? (this.knownModelLabels()[model] ?? null) : null,
       voice: this.voiceAvailability(),
+      advisor: context?.threadId ? this.advisor.get(context.threadId) : this.pendingAdvisor,
+      advisorAvailable: !context?.threadId || this.advisor.hasTool(context.threadId),
     };
   }
 

@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 
 import type { AppServerClient } from "@ditfa-ide/vscode/client/appServerClient";
 import type {
+  RequestParams,
   SandboxPolicy,
   ServerNotification,
   ThreadStartResponse,
@@ -174,11 +175,13 @@ export class ThreadSession implements vscode.Disposable {
     settings: DitfaSettings,
     cwd: string | undefined,
     config: Record<string, JsonValue> | null = null,
+    dynamicTools: readonly JsonValue[] = [],
   ): Promise<ThreadContext> {
     // A round table run in a blank chat belongs to the thread its first message creates: it must not vanish
     // the moment that message (often "Implement") is sent.
     this.reset(this.orderedEntries().filter((entry) => entry.kind === "roundtable"));
-    const response = await this.client.request("thread/start", {
+    // `dynamicTools` is experimental (the client opts in at initialize), so it is missing from the generated type.
+    const params: RequestParams<"thread/start"> & { dynamicTools?: JsonValue[] } = {
       cwd: cwd ?? null,
       developerInstructions: TASK_LIST_INSTRUCTIONS,
       model: settings.model || null,
@@ -186,7 +189,9 @@ export class ThreadSession implements vscode.Disposable {
       approvalPolicy: settings.approvalPolicy,
       sandbox: settings.sandboxMode,
       config,
-    });
+      ...(dynamicTools.length > 0 ? { dynamicTools: [...dynamicTools] } : {}),
+    };
+    const response = await this.client.request("thread/start", params);
     const context = this.adoptThread(response);
     if (this.entries.size > 0) {
       void this.persist();

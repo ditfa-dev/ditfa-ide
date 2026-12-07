@@ -53,6 +53,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       controller.onDidChangeActiveEditor((editor) => this.post({ type: "activeEditor", editor })),
       controller.onDidChangeQueue(({ queue, paused }) => this.post({ type: "queue", queue, paused })),
       controller.onDidChime(() => this.post({ type: "chime" })),
+      controller.onDidOpenAdvisor(() => this.post({ type: "openAdvisor" })),
       controller.onDidPatchState((patch) => {
         if (patch.header) {
           this.post({ type: "header", header: patch.header });
@@ -383,6 +384,19 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
       case "planAction":
         await controller.planAction(message.action, message.entryId);
+        break;
+
+      case "requestAdvisorOptions": {
+        const { options, error } = await controller.advisorChoices().catch((reason: unknown) => ({
+          options: [],
+          error: reason instanceof Error ? reason.message : String(reason),
+        }));
+        this.post({ type: "advisorOptions", options, error });
+        break;
+      }
+
+      case "setAdvisor":
+        await controller.setAdvisor(message.ref);
         break;
 
       case "requestRoundTableOptions": {

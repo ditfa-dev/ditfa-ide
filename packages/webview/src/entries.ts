@@ -694,24 +694,9 @@ export function renderApproval(request: ApprovalRequest): string {
         </div>`,
       );
 
-    case "userInput":
-      return card(
-        "userInput",
-        `${head(escapeHtml(request.question), null)}
-        <div class="approval-actions">
-          ${request.options
-            .map((option) => `<button data-value="${escapeHtml(option.value)}" type="button">${escapeHtml(option.label)}</button>`)
-            .join("")}
-        </div>
-        ${
-          request.allowFreeform
-            ? `<div class="approval-freeform">
-                 <input type="text" class="approval-input" placeholder="Type an answer…" dir="auto" />
-                 <button class="primary" data-freeform="1" type="button">Reply</button>
-               </div>`
-            : ""
-        }`,
-      );
+    case "questions":
+      // Shown above the message box by QuestionCards, not in the transcript.
+      return "";
   }
 }
 

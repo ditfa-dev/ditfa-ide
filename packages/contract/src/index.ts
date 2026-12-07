@@ -393,11 +393,12 @@ export type ApprovalRequest =
       summary: string;
     }
   | {
-      kind: "userInput";
+      /** The agent's clarifying questions (one to three), shown together above the message box. */
+      kind: "questions";
       id: string;
-      question: string;
-      options: { label: string; value: string }[];
-      allowFreeform: boolean;
+      questions: AgentQuestion[];
+      /** When the agent goes on with its own judgement if nobody answers (epoch ms), or null to wait. */
+      autoResolveAt: number | null;
     }
   | {
       kind: "elicitation";
@@ -407,6 +408,16 @@ export type ApprovalRequest =
       /** Set when the server wants the user to finish something in a browser. */
       url: string | null;
     };
+
+export interface AgentQuestion {
+  id: string;
+  /** A short tab label ("Database"). */
+  header: string;
+  question: string;
+  options: { label: string; description: string; recommended: boolean }[];
+  /** Typed answers are always allowed; a secret one is masked. */
+  secret: boolean;
+}
 
 export type ApprovalAnswer =
   | { id: string; kind: "command"; decision: "accept" | "acceptForSession" | "decline" | "cancel" }
@@ -418,7 +429,12 @@ export type ApprovalAnswer =
       skip?: HunkSkip[];
     }
   | { id: string; kind: "permissions"; decision: "accept" | "decline" }
-  | { id: string; kind: "userInput"; value: string }
+  | {
+      id: string;
+      kind: "questions";
+      /** Question id to the chosen labels (or typed text). Empty when the user skipped. */
+      answers: Record<string, string[]>;
+    }
   | { id: string; kind: "elicitation"; decision: "accept" | "decline" };
 
 export type ConnectionState =
@@ -574,6 +590,10 @@ export interface SessionHeader {
   /** The selected model's display name ("Claude Haiku 5.5"), when known; `model` may be an opaque id. */
   modelLabel: string | null;
   voice: VoiceAvailability;
+  /** The advisor model of this conversation (set with /advisor), if any. */
+  advisor: { ref: string; label: string; providerLabel: string } | null;
+  /** False for a conversation started before the advisor existed: its tools are fixed, so it cannot ask one. */
+  advisorAvailable: boolean;
 }
 
 export interface SessionState {
@@ -722,6 +742,9 @@ export type HostMessage =
   /** A turn finished while the panel was visible: a short sound, when enabled. */
   | { type: "chime" }
   | { type: "roundTableOptions"; options: RoundTableOption[]; suggested: string[]; error: string | null }
+  | { type: "advisorOptions"; options: RoundTableOption[]; error: string | null }
+  /** /advisor was run: open the advisor picker. */
+  | { type: "openAdvisor" }
   /** The table the webview asked for is seated: its card is in the transcript. `requestId` echoes the start. */
   | { type: "roundTableStarted"; requestId: string; entryId: string }
   /** The table could not start; the webview keeps the request so nothing typed is lost. */
@@ -826,6 +849,9 @@ export type WebviewMessage =
   | { type: "readAloud"; entryId: string }
   | { type: "stopReadAloud" }
   | { type: "requestRoundTableOptions" }
+  | { type: "requestAdvisorOptions" }
+  /** `ref` from the advisor options; null turns the advisor off. */
+  | { type: "setAdvisor"; ref: string | null }
   | { type: "startRoundTable"; requestId: string; motion: string; mode: RoundTableMode; participants: string[] }
   | { type: "stopRoundTable"; entryId: string }
   | {

@@ -6,6 +6,7 @@ import type {
   FileChangeSummary,
   PatchStatus,
 } from "@ditfa-ide/contract";
+import { ADVISOR_TOOL_NAME } from "./advisor";
 
 /**
  * Projects an app-server `ThreadItem` onto the flatter shape the transcript
@@ -92,8 +93,8 @@ function mapItem(item: ThreadItem, at: number): ChatEntry | null {
         id: item.id,
         kind: "toolCall",
         at,
-        title: item.namespace ? `${item.namespace}.${item.tool}` : item.tool,
-        detail: null,
+        title: item.tool === ADVISOR_TOOL_NAME ? advisorTitle(item.arguments) : item.namespace ? `${item.namespace}.${item.tool}` : item.tool,
+        detail: item.tool === ADVISOR_TOOL_NAME ? advisorReply(item.contentItems) : null,
         status: item.status === "inProgress" ? "running" : item.success === false ? "failed" : "completed",
         durationMs: item.durationMs,
       };
@@ -261,4 +262,20 @@ function mapPatchStatus(status: "inProgress" | "completed" | "failed" | "decline
     default:
       return "failed";
   }
+}
+
+/** "Asked the advisor: <question>", short enough for one line. */
+function advisorTitle(args: unknown): string {
+  const question = args && typeof args === "object" ? (args as Record<string, unknown>).question : null;
+  const text = typeof question === "string" ? question.replace(/\s+/g, " ").trim() : "";
+  return text ? `Asked the advisor: ${text.length > 90 ? `${text.slice(0, 89)}…` : text}` : "Asked the advisor";
+}
+
+/** The advice, so the user can read what the agent was told. */
+function advisorReply(items: readonly { type: string; text?: string }[] | null): string | null {
+  const text = (items ?? [])
+    .map((item) => (item.type === "inputText" && typeof item.text === "string" ? item.text : ""))
+    .join("\n")
+    .trim();
+  return text || null;
 }

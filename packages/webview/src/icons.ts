@@ -20,6 +20,7 @@ export const icons = {
   agent: icon('<rect x="3" y="5" width="10" height="8" rx="2"/><path d="M8 2.5V5M6 9h.01M10 9h.01"/>'),
   table: icon('<circle cx="8" cy="8" r="2.6"/><circle cx="8" cy="2.6" r="1.1"/><circle cx="13.2" cy="9.6" r="1.1"/><circle cx="2.8" cy="9.6" r="1.1"/><circle cx="8" cy="13.6" r="1.1"/>'),
   eyeSmall: icon('<path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="1.8"/>'),
+  gauge: icon('<path d="M2.5 11a5.5 5.5 0 1 1 11 0"/><path d="M8 11l2.6-3.2"/><circle cx="8" cy="11" r=".7" fill="currentColor"/>'),
   brain: icon('<path d="M6 13.5V3.5a2 2 0 0 0-3.5 1.4A2.2 2.2 0 0 0 2 8.6a2.2 2.2 0 0 0 1.3 3.2A2 2 0 0 0 6 13.5zM10 13.5V3.5a2 2 0 0 1 3.5 1.4A2.2 2.2 0 0 1 14 8.6a2.2 2.2 0 0 1-1.3 3.2A2 2 0 0 1 10 13.5z"/>'),
   sparkles: icon('<path d="M8 1.8c.3 3 2 5 5.2 5.8-3.2.9-4.9 2.8-5.2 5.8-.3-3-2-4.9-5.2-5.8C6 6.8 7.7 4.8 8 1.8z"/>'),
   logout: icon('<path d="M6 13.5H3.5a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1H6M10 11l3-3-3-3M13 8H6"/>'),
