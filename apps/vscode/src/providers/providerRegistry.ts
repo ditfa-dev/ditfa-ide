@@ -391,7 +391,7 @@ export class ProviderRegistry {
     }
     if (response.status === 401 || response.status === 403) {
       // The service's own words say why (a revoked key, a region, a missing permission), not only that it refused.
-      const detail = await apiErrorMessage(response);
+      const detail = apiKey ? (await apiErrorMessage(response)).split(apiKey).join("…") : await apiErrorMessage(response);
       throw new Error(
         response.status === 401
           ? `${provider.name} rejected the API key${detail ? `: ${detail}` : "."}`

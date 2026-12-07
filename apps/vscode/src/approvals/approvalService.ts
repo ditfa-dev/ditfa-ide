@@ -80,8 +80,10 @@ export class ApprovalService implements vscode.Disposable {
   /** Handles a server request, returning the JSON-RPC result payload. */
   async handle(request: ServerRequest): Promise<unknown> {
     this.currentRequestId = request.id;
-    const params = request.params as { threadId?: unknown } | undefined;
-    this.currentThreadId = params && typeof params.threadId === "string" ? params.threadId : null;
+    // Older ditfa builds name the conversation `conversationId`.
+    const params = request.params as { threadId?: unknown; conversationId?: unknown } | undefined;
+    const thread = params?.threadId ?? params?.conversationId;
+    this.currentThreadId = typeof thread === "string" ? thread : null;
     try {
       return await this.dispatch(request);
     } finally {

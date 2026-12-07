@@ -171,7 +171,8 @@ export class DitfaController implements vscode.Disposable {
   readonly advisor: AdvisorService;
   private ditfaSignedIn = false;
   private voiceConfig: VoiceConfig | null = null;
-  private readonly idleQueue = new MessageQueue<QueuedPayload>();
+  private idleQueue = new MessageQueue<QueuedPayload>();
+  private keysHeldNoticeShown = false;
   /** Each conversation's own queue: a message queued in one is sent there, even if the user went elsewhere. */
   private readonly queues = new Map<ThreadSession, MessageQueue<QueuedPayload>>();
   /** Conversations still running that the user left, by thread id. */
@@ -1493,7 +1494,15 @@ export class DitfaController implements vscode.Disposable {
 
   /** Restarts the engine with the current keys, unless a turn is running (the next message does it then). */
   private async applyStaleKeys(): Promise<void> {
-    if (!this.keysStale || !this.client || this.session?.turnActive || this.backgroundRunning()) return;
+    if (!this.keysStale || !this.client || this.session?.turnActive) return;
+    if (this.backgroundRunning()) {
+      if (!this.keysHeldNoticeShown) {
+        this.keysHeldNoticeShown = true;
+        void vscode.window.showInformationMessage("The new keys apply once the conversations running in the background finish.");
+      }
+      return;
+    }
+    this.keysHeldNoticeShown = false;
     this.keysStale = false;
     await this.reconnect("custom provider keys changed");
   }
@@ -2031,7 +2040,14 @@ export class DitfaController implements vscode.Disposable {
   private queueOf(session: ThreadSession): MessageQueue<QueuedPayload> {
     let queue = this.queues.get(session);
     if (!queue) {
-      queue = new MessageQueue<QueuedPayload>();
+      // The open conversation takes over what was held while there was no session (before the engine was up, or
+      // across a restart).
+      if (session === this.session && this.idleQueue.size > 0) {
+        queue = this.idleQueue;
+        this.idleQueue = new MessageQueue<QueuedPayload>();
+      } else {
+        queue = new MessageQueue<QueuedPayload>();
+      }
       this.queues.set(session, queue);
     }
     return queue;
@@ -2194,6 +2210,9 @@ export class DitfaController implements vscode.Disposable {
     }
     this.serviceSubscriptions = [];
     const shownThread = this.session?.threadId;
+    // Messages waiting in the open conversation survive the restart.
+    const held = this.session ? this.queues.get(this.session) : undefined;
+    if (held && held.size > 0) this.idleQueue = held;
     this.session = undefined;
     // A conversation still working out of sight when the engine went away was cut off: it shows red, not a silent
     // stop. The open one says so in its own transcript.
