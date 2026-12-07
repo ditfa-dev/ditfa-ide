@@ -5,6 +5,7 @@ import type {
   RequestParams,
   SandboxPolicy,
   ServerNotification,
+  ThreadResumeResponse,
   ThreadStartResponse,
   TurnError,
   UserInput,
@@ -103,6 +104,8 @@ export class ThreadSession implements vscode.Disposable {
   /** How the latest turn ended: the queue holds back after a failure or a Stop. */
   private lastStatus: "completed" | "failed" | "interrupted" | null = null;
   private pendingMode: ChatMode = "auto";
+  /** Between `thread/start` (or resume) going out and its response coming back. */
+  private opening = false;
   private commandCounts = new Map<string, number>();
   private clientMessageCounter = 0;
   /** Things the agent should hear with the next message, such as hunks the user undid. */
@@ -191,7 +194,13 @@ export class ThreadSession implements vscode.Disposable {
       config,
       ...(dynamicTools.length > 0 ? { dynamicTools: [...dynamicTools] } : {}),
     };
-    const response = await this.client.request("thread/start", params);
+    this.opening = true;
+    let response: ThreadStartResponse;
+    try {
+      response = await this.client.request("thread/start", params);
+    } finally {
+      this.opening = false;
+    }
     const context = this.adoptThread(response);
     if (this.entries.size > 0) {
       void this.persist();
@@ -206,15 +215,21 @@ export class ThreadSession implements vscode.Disposable {
     config: Record<string, JsonValue> | null = null,
   ): Promise<ThreadContext> {
     this.reset();
-    const response = await this.client.request("thread/resume", {
-      threadId,
-      cwd: cwd ?? null,
-      model: settings.model || null,
-      modelProvider: settings.provider || null,
-      approvalPolicy: settings.approvalPolicy,
-      sandbox: settings.sandboxMode,
-      config,
-    });
+    this.opening = true;
+    let response: ThreadResumeResponse;
+    try {
+      response = await this.client.request("thread/resume", {
+        threadId,
+        cwd: cwd ?? null,
+        model: settings.model || null,
+        modelProvider: settings.provider || null,
+        approvalPolicy: settings.approvalPolicy,
+        sandbox: settings.sandboxMode,
+        config,
+      });
+    } finally {
+      this.opening = false;
+    }
 
     const stored = await this.store.load(threadId);
     const turns = response.thread.turns;
@@ -476,6 +491,10 @@ export class ThreadSession implements vscode.Disposable {
     // leak into this transcript.
     const threadId = params && typeof params.threadId === "string" ? params.threadId : null;
     if (threadId && this.context && threadId !== this.context.threadId) {
+      return;
+    }
+    // A blank chat owns no thread yet: what other conversations, running alongside, say is not its business.
+    if (threadId && !this.context && !this.opening) {
       return;
     }
 

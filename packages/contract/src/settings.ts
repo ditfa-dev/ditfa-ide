@@ -422,7 +422,9 @@ export type SettingsHostMessage =
    */
   | { type: "toast"; kind: "info" | "error"; text: string; key?: string }
   /** `key` is a setting key or an `actionKey`. */
-  | { type: "busy"; key: string; busy: boolean };
+  | { type: "busy"; key: string; busy: boolean }
+  /** Opens a section, such as Models from the chat's "Keys, models and providers". */
+  | { type: "showSection"; section: string };
 
 /** Settings webview -> extension host. */
 export type SettingsWebviewMessage =

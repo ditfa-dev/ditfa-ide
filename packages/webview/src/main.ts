@@ -19,6 +19,7 @@ import type {
   SessionState,
   SetupOption,
   SlashCommand,
+  ThreadRunStatus,
   ThreadSummary,
   PlanStep,
   TurnStatsEntry,
@@ -227,6 +228,8 @@ let suggestionToken = 0;
 let popover: Popover | null = null;
 let threads: ThreadSummary[] | null = null;
 let historyOpen = false;
+/** How each conversation is doing, pushed by the extension whenever one starts, needs the user or finishes. */
+let runStatuses: Record<string, ThreadRunStatus> = {};
 let historySearchTimer = 0;
 let confirmingDelete: string | null = null;
 let promptCursor = -1;
@@ -402,7 +405,8 @@ function handleMessage(message: HostMessage): void {
       composer.focus();
       break;
     case "fileSuggestions":
-      if (message.token === String(suggestionToken)) {
+      // Only the latest search may open the list, and never over another menu (models, the sliders menu).
+      if (message.token === String(suggestionToken) && (popover === null || popover.kind === "files")) {
         popover = message.results.length > 0 ? { kind: "files", items: message.results, index: 0 } : null;
         renderPopover();
       }
@@ -410,6 +414,12 @@ function handleMessage(message: HostMessage): void {
     case "threads":
       threads = message.threads;
       renderHistory();
+      break;
+    case "threadStatus":
+      runStatuses = message.statuses;
+      if (threads) threads = threads.map((thread) => ({ ...thread, status: runStatuses[thread.id] }));
+      renderHistory();
+      renderHistoryBadge();
       break;
     case "models":
       // A catalog for another tab than the open one (a late answer) is dropped.
@@ -441,10 +451,13 @@ function handleMessage(message: HostMessage): void {
       renderQueue();
       renderToolbar();
       break;
-    case "voice":
+    case "voice": {
+      const was = voice;
       voice = message.voice;
+      trackDictation(was);
       renderVoice();
       break;
+    }
     case "voiceCapture":
       if (message.capture) {
         void voiceIo.startCapture();
@@ -565,9 +578,10 @@ function renderHeader(): void {
       <span>${escapeHtml(title)}</span>${icons.chevron}
     </button>
     <button class="tool" type="button" data-new-thread title="New conversation">${icons.plus}</button>
-    <button class="tool" type="button" data-open-history title="Conversations">${icons.history}</button>
+    <button class="tool history-button" type="button" data-open-history title="Conversations">${icons.history}<span class="history-badge" id="history-badge" hidden></span></button>
     ${accountChip()}
   `;
+  renderHistoryBadge();
 }
 
 function initials(name: string | null, email: string | null): string {
@@ -1551,7 +1565,9 @@ function renderToolbar(): void {
   dictate.title = header.voice.dictation
     ? `Dictate: say it and Ditfa types it${header.voice.backend ? ` (${header.voice.backend})` : ""}`
     : (header.voice.reason ?? "Dictation");
-  dictate.hidden = voice.active && voice.mode === "dictation";
+  const dictating = voice.active && voice.mode === "dictation";
+  dictate.hidden = dictating;
+  send.hidden = dictating;
   (document.getElementById("attach") as HTMLButtonElement).title =
     caps && !caps.vision ? "Files, commands and tools. This model does not read images." : "Files, commands and tools";
 
@@ -1790,7 +1806,7 @@ function modelRows(pop: Extract<Popover, { kind: "models" }>): string {
 }
 
 function modelMenuFooter(): string {
-  return `<button class="pop-row footer-row" type="button" data-open-profile>
+  return `<button class="pop-row footer-row" type="button" data-open-profile="models">
       <span class="pop-icon">${icons.gear}</span>
       <span class="pop-text"><span>Keys, models and providers</span></span>
     </button>`;
@@ -1856,7 +1872,7 @@ function statusRows(): string {
   const advisor = header.advisor;
   const advisorRow = row(
     "advisor",
-    icons.brain,
+    icons.bulb,
     "Advisor",
     advisor ? escapeHtml(advisor.label) : "Off",
     `<small>${advisor ? "Consulted when the agent is stuck" : "A stronger model to consult when stuck"}</small>`,
@@ -1882,10 +1898,10 @@ function attachMenu(): string {
     ${statusRows()}
     <div class="pop-divider"></div>
     ${item("selection", icons.selection, "Add the open file or selection")}
-    ${caps && !caps.vision ? "" : item("image", icons.eyeSmall, "Add an image", "Paste or drop one into the box")}
+    ${caps && !caps.vision ? "" : item("image", icons.image, "Add an image", "Paste or drop one into the box")}
     <div class="pop-divider"></div>
     ${item("roundtable", icons.table, "Round table", "Several models on one question")}
-    ${item("skills", icons.sparkles, "Skills and commands", "Type / to run one")}
+    ${item("skills", icons.wand, "Skills and commands", "Type / to run one")}
     <div class="pop-divider"></div>
     ${item("settings", icons.gear, "Settings")}`;
 }
@@ -1902,7 +1918,7 @@ function advisorMenu(sheet: Extract<Popover, { kind: "advisor" }>): string {
   const current = header.advisor?.ref ?? null;
   const worker = modelDisplayName(header);
   const intro = `<div class="advisor-head">
-      <div class="advisor-title">${icons.brain}<span>Advisor</span></div>
+      <div class="advisor-title">${icons.bulb}<span>Advisor</span></div>
       <p>A stronger model the agent consults when it is stuck, before a risky change, or to check a plan. <b>${escapeHtml(worker)}</b> still does the work. Questions only you can answer still come to you.</p>
     </div>`;
   if (!header.advisorAvailable) {
@@ -1993,6 +2009,7 @@ function renderPopover(): void {
 }
 
 function closePopover(): void {
+  suggestionToken += 1;
   if (popover) {
     if (popover.kind === "roundtable" && popover.pending) parkedSheet = popover;
     popover = null;
@@ -2010,9 +2027,11 @@ function renderHistory(): void {
   if (!list) {
     host.innerHTML = `
       <div class="history-head">
-        <input class="pop-search" id="history-search" type="text" placeholder="Search conversations" />
+        <div class="history-search-box">${icons.search}<input class="pop-search" id="history-search" type="text" placeholder="Search conversations" /></div>
+        <button class="tool" type="button" data-history-new title="New conversation">${icons.plus}</button>
         <button class="tool" type="button" data-close-history title="Close">${icons.close}</button>
       </div>
+      <div class="history-summary" role="status"></div>
       <div class="history-list"></div>`;
     list = host.querySelector(".history-list") as HTMLElement;
     (document.getElementById("history-search") as HTMLInputElement).focus();
@@ -2025,19 +2044,87 @@ function renderHistory(): void {
     list.innerHTML = `<div class="pop-note">No conversations here yet.</div>`;
     return;
   }
+  const running = threads.filter((thread) => thread.status === "running" || thread.status === "waiting").length;
+  const summary = host.querySelector(".history-summary");
+  if (summary) summary.textContent = running ? `${running} running` : "";
+  let group = "";
   list.innerHTML = threads
-    .map(
-      (thread) => `
-      <div class="history-row${thread.active ? " active" : ""}">
+    .map((thread) => {
+      const day = dayGroup(thread.updatedAt);
+      const heading = day !== group ? `<div class="history-group">${day}</div>` : "";
+      group = day;
+      const status = thread.status ?? null;
+      return `${heading}
+      <div class="history-row${thread.active ? " active" : ""}${status ? ` ${status}` : ""}">
         <button class="history-open" type="button" data-resume="${escapeHtml(thread.id)}">
-          <span class="history-title" dir="auto">${escapeHtml(thread.title)}</span>
-          <small>${timeAgo(thread.updatedAt)} · ${escapeHtml(thread.provider)}</small>
+          <span class="run-dot${status ? ` ${status}` : ""}" title="${status ? RUN_LABELS[status] : ""}" aria-hidden="${status ? "false" : "true"}"></span>
+          <span class="history-text">
+            <span class="history-title" dir="auto">${escapeHtml(thread.title)}</span>
+            <small>${status ? `<span class="run-label ${status}">${RUN_LABELS[status]}</span> · ` : ""}${timeAgo(thread.updatedAt)} · ${escapeHtml(providerName(thread.provider))}${thread.active ? " · open" : ""}</small>
+          </span>
         </button>
         <button class="tool" type="button" data-rename="${escapeHtml(thread.id)}" title="Rename">${icons.pencil}</button>
         <button class="tool${confirmingDelete === thread.id ? " danger" : ""}" type="button" data-delete="${escapeHtml(thread.id)}" title="${confirmingDelete === thread.id ? "Click again to delete" : "Delete"}">${icons.trash}</button>
-      </div>`,
-    )
+      </div>`;
+    })
     .join("");
+}
+
+const RUN_LABELS: Record<ThreadRunStatus, string> = {
+  running: "Working",
+  waiting: "Needs you",
+  done: "Done",
+  failed: "Stopped with an error",
+};
+
+const PROVIDER_NAMES: Record<string, string> = {
+  ditfa: "Ditfa",
+  openai: "OpenAI",
+  anthropic: "Anthropic",
+  gemini: "Gemini",
+  openrouter: "OpenRouter",
+  deepseek: "DeepSeek",
+  ollama: "Ollama",
+  lmstudio: "LM Studio",
+};
+
+function providerName(id: string): string {
+  return PROVIDER_NAMES[id] ?? id;
+}
+
+/** Today, Yesterday, This week, Earlier: the history's headings. */
+function dayGroup(at: number): string {
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  const day = 86_400_000;
+  if (at >= start.getTime()) return "Today";
+  if (at >= start.getTime() - day) return "Yesterday";
+  if (at >= start.getTime() - 6 * day) return "This week";
+  return "Earlier";
+}
+
+/** A dot on the history button while another conversation works, needs the user, or finished out of sight. */
+function renderHistoryBadge(): void {
+  const badge = document.getElementById("history-badge");
+  if (!badge) return;
+  const open = state.header.threadId;
+  const others = Object.entries(runStatuses).filter(([id]) => id !== open).map(([, status]) => status);
+  const status: ThreadRunStatus | null = others.includes("waiting")
+    ? "waiting"
+    : others.includes("failed")
+      ? "failed"
+      : others.includes("running")
+        ? "running"
+        : others.includes("done")
+          ? "done"
+          : null;
+  badge.hidden = status === null;
+  badge.className = `history-badge${status ? ` ${status}` : ""}`;
+  const button = badge.closest<HTMLElement>("[data-open-history]");
+  if (button) {
+    const busy = others.filter((item) => item === "running" || item === "waiting").length;
+    button.title = busy ? `Conversations · ${busy} running` : "Conversations";
+  }
 }
 
 function openHistory(): void {
@@ -2116,6 +2203,18 @@ function onRootKey(event: KeyboardEvent): void {
     event.preventDefault();
     showContextCard(null);
     return;
+  }
+  if (voice.mode === "dictation" && voice.active && !event.isComposing) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      discardDictation();
+      return;
+    }
+    if (event.key === "Enter" && target === composer && !event.shiftKey) {
+      event.preventDefault();
+      vscode.postMessage({ type: "voiceStop" });
+      return;
+    }
   }
   if (event.key === "Escape" && root.classList.contains("voice-open")) {
     event.preventDefault();
@@ -2247,6 +2346,10 @@ function onInput(event: Event): void {
 }
 
 function onComposerKey(event: KeyboardEvent): void {
+  // While dictating, Enter finishes (the text stays to be read over) and Esc cancels; see onRootKey.
+  if (voice.mode === "dictation" && voice.active && (event.key === "Enter" || event.key === "Escape") && !event.shiftKey) {
+    return;
+  }
   if (popover && (popover.kind === "files" || popover.kind === "slash")) {
     const count = popover.items.length;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -2526,6 +2629,9 @@ function onClick(event: MouseEvent): void {
     openHistory();
   } else if (hit("[data-close-history]")) {
     closeHistory();
+  } else if (hit("[data-history-new]")) {
+    closeHistory();
+    vscode.postMessage({ type: "newThread" });
   } else if (hit("[data-new-thread]")) {
     vscode.postMessage({ type: "newThread" });
   } else if (hit("[data-install]")) {
@@ -2844,6 +2950,7 @@ function syncApprovalButtons(card: HTMLElement): void {
 }
 
 function submit(delivery: "auto" | "steer" = "auto", fromKey = false): void {
+  suggestionToken += 1;
   const text = composer.value.trim();
   if (text.length === 0) {
     const table = runningTable();
@@ -2893,16 +3000,20 @@ function updateSuggestions(): void {
   const slash = /^\/([^\s]*)$/.exec(upToCursor);
   if (slash) {
     const query = (slash[1] ?? "").toLowerCase();
+    const label = (item: (typeof slashCommands)[number]) => item.label.toLowerCase().replace(/^\//, "");
     const items = slashCommands
-      .filter((item) => item.label.toLowerCase().includes(query))
+      .filter((item) => label(item).includes(query))
+      .sort((a, b) => Number(!label(a).startsWith(query)) - Number(!label(b).startsWith(query)))
       .slice(0, 12);
     popover = items.length > 0 ? { kind: "slash", items, index: 0 } : null;
     renderPopover();
     return;
   }
 
-  const mention = /(?:^|\s)@([^\s@]*)$/.exec(upToCursor);
+  const mention = /(?:^|[\s\u200c])@([^\s@]*)$/.exec(upToCursor);
   if (!mention) {
+    // A search still on its way must not open a list the user has typed past.
+    suggestionToken += 1;
     if (popover?.kind === "files" || popover?.kind === "slash") {
       closePopover();
     }
@@ -2917,6 +3028,7 @@ function updateSuggestions(): void {
 }
 
 function pickSuggestion(index: number): void {
+  suggestionToken += 1;
   if (popover?.kind === "files") {
     const item = popover.items[index];
     if (item) {
@@ -2930,12 +3042,14 @@ function pickSuggestion(index: number): void {
     }
   } else if (popover?.kind === "slash") {
     const item = popover.items[index];
+    // Only the "/name" being typed goes; the rest of the message stays.
+    const rest = composer.value.slice(composer.selectionStart).replace(/^\s+/, "");
     if (item?.kind === "builtin") {
-      composer.value = "";
+      composer.value = rest;
       vscode.postMessage({ type: "slashCommand", id: item.id });
     } else if (item?.path) {
       pendingSkill = { name: item.label, path: item.path };
-      composer.value = "";
+      composer.value = rest;
       renderAttachments();
     }
   }
@@ -2963,7 +3077,8 @@ function insertText(text: string, atCursor = false): void {
 /** A dictated phrase at the cursor, spaced like typed words (see `joinDictation`). */
 function insertDictated(text: string): void {
   const phrase = text.trim();
-  if (!phrase) return;
+  // Cancelled: words still on their way from the last phrase are dropped with the rest.
+  if (!phrase || dictation.discard) return;
   const start = composer.selectionStart;
   composer.setRangeText(joinDictation(composer.value.slice(0, start), phrase), start, composer.selectionEnd, "end");
   autoGrow();
@@ -3085,32 +3200,101 @@ function renderDictationBar(): void {
     renderToolbar();
     return;
   }
-  const phase =
+  const listening = voice.phase === "listening";
+  const status =
     voice.phase === "connecting"
       ? "Starting the microphone…"
-      : voice.phase === "listening"
-        ? "Listening · text appears as you talk"
+      : listening
+        ? "Listening"
         : voice.phase === "transcribing"
-          ? "Writing down the last words…"
+          ? "Writing it down…"
           : voice.phase === "error"
             ? (voice.error ?? "Dictation stopped")
             : "";
-  const bars = Array.from({ length: 5 }, (_, index) => {
-    const height = Math.max(0.18, Math.min(1, voice.level * (1.4 - Math.abs(index - 2) * 0.25)));
-    return `<span style="transform:scaleY(${height.toFixed(2)})"></span>`;
-  }).join("");
-  const where = voice.source === "browser" ? `<span class="voice-source">Microphone in your browser window</span>` : "";
-  const engine = voice.backend ? `<span class="voice-source">${escapeHtml(voice.backend)}</span>` : "";
   const fix =
     voice.phase === "error" && !state.header.voice.dictation && local.state !== "installing"
       ? `<button class="ghost-button" type="button" data-dictation-setup>Set up offline dictation</button>`
       : "";
+  if (voice.phase === "error") {
+    bar.innerHTML = `
+      <span class="dict-status error" dir="auto">${icons.warn}<span>${escapeHtml(status)}</span></span>
+      ${fix}
+      <button class="dict-btn" type="button" data-voice-stop aria-label="Close">${icons.close}</button>`;
+    renderToolbar();
+    return;
+  }
+  const wave = dictation.levels
+    .map((level) => `<span style="transform:scaleY(${Math.max(0.12, Math.min(1, level)).toFixed(2)})"></span>`)
+    .join("");
+  const where = voice.source === "browser" ? " · microphone in your browser window" : "";
   bar.innerHTML = `
-    <span class="voice-orb" aria-hidden="true">${voice.phase === "transcribing" ? sparkle("Writing", 14) : bars}</span>
-    <span class="voice-text" dir="auto">${escapeHtml(phase)}${voice.transcript && voice.phase !== "error" ? `<small class="voice-last" dir="auto">${escapeHtml(voice.transcript)}</small>` : ""}${engine}${where}</span>
-    ${fix}
-    ${voice.active ? `<button class="voice-stop" type="button" data-voice-stop title="Done: stop dictating">${icons.check}</button>` : ""}`;
+    <button class="dict-btn cancel" type="button" data-dictation-discard title="Cancel: remove what was dictated (Esc)" aria-label="Cancel dictation">${icons.close}</button>
+    <div class="dict-track${listening ? " live" : ""}">
+      <span class="dict-rec" aria-hidden="true"></span>
+      <span class="dict-wave" aria-hidden="true">${wave}</span>
+      <span class="dict-time" id="dict-time">${formatClock(dictation.startedAt)}</span>
+    </div>
+    <button class="dict-btn done" type="button" data-voice-stop title="Done: keep the text (Enter)" aria-label="Done">${icons.check}</button>
+    <button class="dict-btn send" type="button" data-dictation-send title="Send it" aria-label="Stop and send">${icons.send}</button>
+    <div class="dict-status" role="status" dir="auto">${voice.phase === "transcribing" ? sparkle("Writing", 11) : ""}<span>${escapeHtml(status)}${escapeHtml(voice.backend ? ` · ${voice.backend}` : "")}${escapeHtml(where)}</span></div>`;
   renderToolbar();
+}
+
+/** One dictation run: when it started, the text before it (for Cancel), the meter's recent levels. */
+const dictation = {
+  startedAt: 0,
+  baseline: null as string | null,
+  discard: false,
+  sendWhenDone: false,
+  levels: Array.from({ length: 32 }, () => 0.12),
+  clock: 0,
+};
+
+/** Notes when dictation starts and ends: Cancel needs the text before it, Send waits for the last words. */
+function trackDictation(was: VoiceView): void {
+  const on = voice.mode === "dictation" && voice.active;
+  const wasOn = was.mode === "dictation" && was.active;
+  if (on && !wasOn) {
+    dictation.startedAt = Date.now();
+    dictation.baseline = composer.value;
+    dictation.discard = false;
+    dictation.sendWhenDone = false;
+    dictation.levels = dictation.levels.map(() => 0.12);
+    window.clearInterval(dictation.clock);
+    dictation.clock = window.setInterval(() => {
+      const clock = document.getElementById("dict-time");
+      if (clock) clock.textContent = formatClock(dictation.startedAt);
+    }, 500);
+  }
+  if (on) {
+    dictation.levels.shift();
+    dictation.levels.push(voice.phase === "listening" ? Math.min(1, voice.level * 1.8) : 0.12);
+  }
+  if (!on && wasOn) {
+    window.clearInterval(dictation.clock);
+    dictation.baseline = null;
+    if (dictation.sendWhenDone && !dictation.discard) {
+      dictation.sendWhenDone = false;
+      if (composer.value.trim()) window.setTimeout(() => submit(), 0);
+    }
+    composer.focus();
+  }
+}
+
+/** Cancel: stop listening and put the message box back as it was before dictating. */
+function discardDictation(): void {
+  dictation.discard = true;
+  if (dictation.baseline !== null) {
+    composer.value = dictation.baseline;
+    autoGrow();
+    saveDraft();
+  }
+  vscode.postMessage({ type: "voiceStop" });
+}
+
+function formatClock(since: number): string {
+  const seconds = since ? Math.max(0, Math.floor((Date.now() - since) / 1000)) : 0;
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
 /** Offline dictation: what it is, the two models, and the setup's progress, all in the composer. */
@@ -3299,13 +3483,18 @@ function onAttachItem(item: string): void {
       return;
     case "commands":
     case "skills":
-      insertText("/", true);
+      // The list opens whatever is in the box; a "/" only goes in when the box is empty.
+      if (!composer.value.trim()) insertText("/", true);
+      composer.focus();
+      popover = slashCommands.length ? { kind: "slash", items: slashCommands.slice(0, 12), index: 0 } : null;
+      renderPopover();
+      return;
+    case "reference": {
+      const before = composer.value.slice(0, composer.selectionStart);
+      insertText(before && !/\s$/.test(before) ? " @" : "@", true);
       updateSuggestions();
       return;
-    case "reference":
-      insertText("@", true);
-      updateSuggestions();
-      return;
+    }
     case "selection":
       vscode.postMessage({ type: "attachActiveEditor" });
       return;
@@ -3337,7 +3526,9 @@ function onAccountOrQueueClick(hit: (selector: string) => HTMLElement | null): b
   } else if (hit("[data-cancel-sign-in]")) {
     vscode.postMessage({ type: "cancelSignIn" });
   } else if (hit("[data-open-profile]")) {
-    vscode.postMessage({ type: "openProfile" });
+    const section = hit("[data-open-profile]")?.dataset.openProfile;
+    closePopover();
+    vscode.postMessage({ type: "openProfile", ...(section ? { section } : {}) });
   } else if (hit("[data-open-upgrade]")) {
     closePopover();
     vscode.postMessage({ type: "openUpgrade" });
@@ -3382,6 +3573,11 @@ function onAccountOrQueueClick(hit: (selector: string) => HTMLElement | null): b
       action: button.dataset.planAction as "download" | "save" | "implement",
       entryId: button.dataset.planEntry ?? "",
     });
+  } else if (hit("[data-dictation-discard]")) {
+    discardDictation();
+  } else if (hit("[data-dictation-send]")) {
+    dictation.sendWhenDone = true;
+    vscode.postMessage({ type: "voiceStop" });
   } else if (hit("[data-voice-stop]")) {
     vscode.postMessage({ type: "voiceStop" });
   } else if (hit("[data-voice-interrupt]")) {

@@ -52,6 +52,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       controller.onDidSetComposer((text) => this.post({ type: "composerSet", text })),
       controller.onDidChangeActiveEditor((editor) => this.post({ type: "activeEditor", editor })),
       controller.onDidChangeQueue(({ queue, paused }) => this.post({ type: "queue", queue, paused })),
+      controller.onDidChangeThreads(() => this.post({ type: "threadStatus", statuses: controller.runStatuses() })),
       controller.onDidChime(() => this.post({ type: "chime" })),
       controller.onDidOpenAdvisor(() => this.post({ type: "openAdvisor" })),
       controller.onDidPatchState((patch) => {
@@ -207,6 +208,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         this.viewReady = true;
         this.post({ type: "state", state: controller.snapshot() });
         this.post({ type: "activeEditor", editor: controller.activeEditor() });
+        this.post({ type: "threadStatus", statuses: controller.runStatuses() });
         for (const queued of this.queued.splice(0)) {
           this.post(queued);
         }
@@ -339,7 +341,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         break;
 
       case "openProfile":
-        await vscode.commands.executeCommand("ditfa.openSettingsPanel");
+        await vscode.commands.executeCommand("ditfa.openSettingsPanel", message.section);
         break;
 
       case "openUpgrade":

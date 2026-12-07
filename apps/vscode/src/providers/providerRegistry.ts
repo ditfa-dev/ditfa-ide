@@ -165,6 +165,21 @@ export function parseModelList(body: unknown): ModelChoice[] {
   return models.sort((a, b) => b.id.localeCompare(a.id));
 }
 
+/**
+ * The auth headers for a provider's `/models`. Anthropic's native API takes the key in `x-api-key` only: a key sent as
+ * a bearer token as well is read as an OAuth token and the whole request is refused (401), which is why a valid key
+ * once showed "rejected". A Claude OAuth token (`sk-ant-oat…`) is the one key that does go as a bearer token.
+ */
+export function modelListAuth(providerId: string, apiKey: string | undefined): Record<string, string> {
+  if (!apiKey) return {};
+  if (providerId !== "anthropic") return { Authorization: `Bearer ${apiKey}` };
+  const oauth = apiKey.startsWith("sk-ant-oat");
+  return {
+    "anthropic-version": "2023-06-01",
+    ...(oauth ? { Authorization: `Bearer ${apiKey}`, "anthropic-beta": "oauth-2025-04-20" } : { "x-api-key": apiKey }),
+  };
+}
+
 /** True when a local model server answers on `baseUrl`. */
 export async function probeLocal(baseUrl: string): Promise<boolean> {
   try {
@@ -339,18 +354,14 @@ export class ProviderRegistry {
     apiKey?: string,
     extraHeaders: Record<string, string> = {},
   ): Promise<ModelChoice[]> {
-    const headers: Record<string, string> = { ...extraHeaders };
-    if (apiKey) {
-      headers.Authorization = `Bearer ${apiKey}`;
-      if (provider.id === "anthropic") {
-        headers["x-api-key"] = apiKey;
-        headers["anthropic-version"] = "2023-06-01";
-      }
-    }
+    const headers: Record<string, string> = { ...extraHeaders, ...modelListAuth(provider.id, apiKey) };
 
     let response: Response;
     try {
-      const query = provider.query ? new URLSearchParams(provider.query).toString() : "";
+      const params = new URLSearchParams(provider.query ?? {});
+      // Anthropic pages its list 20 at a time unless asked for more.
+      if (provider.id === "anthropic" && !params.has("limit")) params.set("limit", "1000");
+      const query = params.toString();
       response = await fetch(`${provider.baseUrl}/models${query ? `?${query}` : ""}`, {
         headers,
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),

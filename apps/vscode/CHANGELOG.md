@@ -5,6 +5,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.5.0] — 2026-12-08
+
+### Added
+
+- **Several conversations at once.** Opening another conversation, or starting a new one, no longer stops the one that is working: it carries on in the background, with its own approvals, questions, queued messages and context. Its approval cards wait in that conversation and show when you go back to it.
+- **How each conversation is doing, in the history.** A dot next to each conversation: blue and pulsing while it works, amber when it needs you (an approval or a question), green when it finished while you were elsewhere, red when it stopped with an error. Opening a finished conversation clears its dot. The history button shows a dot too, and the history says how many are running.
+- **A clearer history.** Conversations are grouped by Today, Yesterday, This week and Earlier, with the provider's name, the open one marked, and a New conversation button next to search.
+- **Dictation, redone.** While you talk the box shows a live meter and a timer, and the words are typed as you speak. **Cancel** (or Esc) stops and takes the dictated words back out, **Done** (or Enter) keeps them for you to read over, and **Send** stops and sends the message once the last words are in.
+
+### Changed
+
+- **A 500K-token context window for every cloud model**, from the first message of a window. It is never more than a model's listing says it takes; models on this machine or your local network keep the engine's size. Each conversation has its own window and its own gauge.
+- **Conversations are named after their first message**, in your words.
+- **Keys, models and providers** in the model menu now opens Settings at Models, also when Settings is already open on another section.
+- New icons for Settings (a proper gear), images, the advisor and skills.
+
+### Fixed
+
+- **Anthropic models now list with a valid key.** The model list sent the key both as `x-api-key` and as a bearer token, which Anthropic reads as an OAuth token and refuses, so a working key showed "Anthropic rejected the API key". Claude OAuth tokens (`sk-ant-oat…`) work too, and the whole list loads instead of the first 20.
+- **Conversation titles no longer show Ditfa's hidden notes** ("hi <ditfa-context> - note: Mode: Auto…").
+- A blank conversation no longer picks up messages from another conversation running beside it.
+- **"@" always lists files.** With no file open in the editor, "@" showed nothing; it now lists the workspace's files after the open tabs (without build output and dependencies). Folders show as folders, a late search no longer reopens a list you typed past or covers another menu, and "@" right after a Persian zero-width joiner works.
+- **"/" commands.** Picking a command or skill removes only the "/name" you typed, not the rest of the message; commands whose name starts with what you typed come first; and the Commands and Reference tiles in the sliders menu work when the box already has text.
+- `/compact` in an empty conversation says there is nothing to compact instead of doing nothing.
+
 ## [1.3.0] — 2026-12-07
 
 ### Added

@@ -632,12 +632,17 @@ export interface FileSuggestion {
   kind: "file" | "folder";
 }
 
+/** How a conversation is doing: its dot in the history (blue running, amber waiting, green done, red failed). */
+export type ThreadRunStatus = "running" | "waiting" | "done" | "failed";
+
 export interface ThreadSummary {
   id: string;
   title: string;
   updatedAt: number;
   provider: string;
   active: boolean;
+  /** Absent when nothing is running and nothing finished out of sight. */
+  status?: ThreadRunStatus;
 }
 
 export interface ModelChoice {
@@ -720,6 +725,8 @@ export type HostMessage =
   | { type: "focusComposer" }
   | { type: "fileSuggestions"; token: string; results: FileSuggestion[] }
   | { type: "threads"; threads: ThreadSummary[]; query: string }
+  /** How every conversation is doing, by thread id: the history's dots and the badge on its button. */
+  | { type: "threadStatus"; statuses: Record<string, ThreadRunStatus> }
   | { type: "models"; catalog: ModelCatalog }
   | { type: "setupOptions"; options: SetupOption[] }
   | { type: "slashCommands"; commands: SlashCommand[] }
@@ -814,7 +821,8 @@ export type WebviewMessage =
   /** `code` comes from the panel's own field; without it the host asks. */
   | { type: "pasteSignInCode"; code?: string }
   | { type: "cancelSignIn" }
-  | { type: "openProfile" }
+  /** Opens Ditfa Settings, at `section` (such as "models") when given. */
+  | { type: "openProfile"; section?: string }
   | { type: "openUpgrade" }
   | { type: "queueRemove"; id: string }
   /** Takes a queued message back into the composer to change it. */

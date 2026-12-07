@@ -114,3 +114,14 @@ export function parseUserText(raw: string): { text: string; attachments: string[
   }
   return { text: raw.slice(0, start).trimEnd(), attachments };
 }
+
+/**
+ * A conversation's title from the engine's preview of its first message: the user's own words, without the context
+ * block the extension adds (a title once read "hi <ditfa-context> - note: Mode: Auto…"). One line, at most 80 characters.
+ */
+export function threadTitle(preview: string | null | undefined): string {
+  if (!preview) return "";
+  const cut = preview.indexOf(OPEN);
+  const words = (cut >= 0 ? preview.slice(0, cut) : preview).replace(/\s+/g, " ").trim();
+  return words.length > 80 ? `${words.slice(0, 79).trimEnd()}…` : words;
+}

@@ -119,6 +119,9 @@ vscode.postMessage({ type: "ready" });
 
 function receive(message: SettingsHostMessage): void {
   switch (message.type) {
+    case "showSection":
+      open(message.section);
+      return;
     case "snapshot":
       snapshot = message.snapshot;
       loadError = null;

@@ -69,14 +69,21 @@ export class SettingsPanel {
   private writes: Promise<void> = Promise.resolve();
   private refreshing: Promise<void> | undefined;
   private stale = false;
+  private pendingSection: string | null = null;
   /** Action keys in flight, so a double click does not start a second sign-in. */
   private readonly running = new Set<string>();
   private readonly subscriptions: vscode.Disposable[] = [];
 
   /** Opens the panel, or brings the open one forward. Pass the extension's logger to keep its messages in one place. */
-  static show(context: vscode.ExtensionContext, source: SettingsDataSource, logger: SettingsLogger = consoleLogger): void {
+  static show(
+    context: vscode.ExtensionContext,
+    source: SettingsDataSource,
+    logger: SettingsLogger = consoleLogger,
+    section?: string,
+  ): void {
     if (SettingsPanel.current) {
       SettingsPanel.current.panel.reveal();
+      if (section) SettingsPanel.current.showSection(section);
       return;
     }
     const panel = vscode.window.createWebviewPanel(SettingsPanel.viewType, "Ditfa Settings", vscode.ViewColumn.Active, {
@@ -86,6 +93,13 @@ export class SettingsPanel {
       localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, "dist")],
     });
     SettingsPanel.current = new SettingsPanel(panel, context.extensionUri, source, logger);
+    if (section) SettingsPanel.current.showSection(section);
+  }
+
+  /** Opens a section now, or once the webview has loaded. */
+  private showSection(section: string): void {
+    if (this.ready) void this.post({ type: "showSection", section });
+    else this.pendingSection = section;
   }
 
   private constructor(
@@ -133,6 +147,10 @@ export class SettingsPanel {
       case "ready":
         this.ready = true;
         await this.refresh();
+        if (this.pendingSection) {
+          await this.post({ type: "showSection", section: this.pendingSection });
+          this.pendingSection = null;
+        }
         break;
       case "update":
         await this.write(message.key, message.value);

@@ -39,10 +39,10 @@ import { IMPLEMENT_PLAN_PROMPT, modeNote, planFileName } from "@ditfa-ide/core/s
 import { connectedAppsKey, connectedAppsNote, type ConnectedApp } from "@ditfa-ide/core/session/connectors";
 import { ADVISOR_TOOL_SPEC, advisorNote, contextLimits, questionsNote, type AdvisorChoice } from "@ditfa-ide/core/session/advisor";
 import { AdvisorService, advisorOptions } from "@ditfa-ide/vscode/session/advisorService";
-import { buildUserInput, type ActiveFileContext } from "@ditfa-ide/core/session/promptContext";
+import { threadTitle, buildUserInput, type ActiveFileContext } from "@ditfa-ide/core/session/promptContext";
 import { ThreadSession, type TurnOptions } from "@ditfa-ide/vscode/session/threadSession";
 import { TranscriptStore } from "@ditfa-ide/core/session/transcriptStore";
-import type { UserInput } from "@ditfa-ide/protocol";
+import type { ServerNotification, UserInput } from "@ditfa-ide/protocol";
 import type {
   ActiveEditorInfo,
   ChatEntry,
@@ -63,6 +63,7 @@ import type {
   QueuedMessage,
   RoundTableEntry,
   SessionHeader,
+  ThreadRunStatus,
   SessionState,
   SetupOption,
   SlashCommand,
@@ -120,6 +121,9 @@ const BUILTIN_COMMANDS: SlashCommand[] = [
 /** Models listed per provider in the settings panel; enough to pick from without flooding the round table. */
 const SETTINGS_MODELS_PER_PROVIDER = 24;
 
+/** Folders "@" never offers: dependencies and build output. */
+const FILE_SEARCH_EXCLUDE = "**/{node_modules,target,dist,out,build,.git,.next,.venv}/**";
+
 export class DitfaController implements vscode.Disposable {
   private client: AppServerClient | undefined;
   private binary: ResolvedBinary | null = null;
@@ -166,7 +170,17 @@ export class DitfaController implements vscode.Disposable {
   readonly advisor: AdvisorService;
   private ditfaSignedIn = false;
   private voiceConfig: VoiceConfig | null = null;
-  private readonly queue = new MessageQueue<QueuedPayload>();
+  private readonly idleQueue = new MessageQueue<QueuedPayload>();
+  /** Each conversation's own queue: a message queued in one is sent there, even if the user went elsewhere. */
+  private readonly queues = new Map<ThreadSession, MessageQueue<QueuedPayload>>();
+  /** Conversations still running that the user left, by thread id. */
+  private readonly background = new Map<string, ThreadSession>();
+  private readonly sessionSubscriptions = new Map<ThreadSession, vscode.Disposable[]>();
+  /** Running, waiting on the user, or finished out of sight: the dot next to each conversation in the history. */
+  private readonly runStatus = new Map<string, ThreadRunStatus>();
+  private readonly threadsEmitter = new vscode.EventEmitter<void>();
+  /** Fires when a conversation starts, finishes or needs the user, for the history's dots. */
+  readonly onDidChangeThreads = this.threadsEmitter.event;
   /** Capabilities of the models the last catalog listed, for the composer's controls. */
   private readonly modelCaps = new Map<string, ModelCapabilitiesView>();
   /** Display names of models seen in a catalog, kept across restarts so the composer never shows a bare id. */
@@ -372,7 +386,7 @@ export class DitfaController implements vscode.Disposable {
       planExplanation: session?.planExplanation ?? null,
       tokenUsage: session?.tokenUsage ?? null,
       turnActive: session?.turnActive ?? false,
-      approvals: this.approvals?.pending ?? [],
+      approvals: this.approvals?.pendingFor(this.session?.threadId ?? null) ?? [],
       showReasoning: readSettings().showReasoning,
       activityMeta: readSettings().activityMeta,
       queue: this.queue.view(),
@@ -404,18 +418,18 @@ export class DitfaController implements vscode.Disposable {
 
   async newThread(): Promise<void> {
     await this.connect();
-    const session = this.session;
+    // A running conversation keeps going in the background; the new one starts blank beside it.
+    const session = this.parkCurrent();
     if (!session) {
       return;
     }
-    if (session.turnActive) {
-      await this.interrupt();
-    }
-    this.approvals?.cancelAll();
     // The thread is created by the first message, so an unused one leaves no trace.
-    session.clear();
+    if (session.threadId) session.clear();
     await this.rememberThread(null);
+    this.publishQueue();
     this.stateEmitter.fire();
+    this.pushHeader();
+    this.updateStatusBar();
   }
 
   async listThreads(query: string): Promise<ThreadSummary[]> {
@@ -433,31 +447,51 @@ export class DitfaController implements vscode.Disposable {
       searchTerm: query.trim() || null,
     });
     const active = this.session?.threadId;
-    return response.data.map((thread) => ({
-      id: thread.id,
-      title: thread.name || thread.preview || "Untitled conversation",
-      updatedAt: thread.updatedAt * 1000,
-      provider: thread.modelProvider,
-      active: thread.id === active,
-    }));
+    return response.data.map((thread) => {
+      const status = this.runStatus.get(thread.id);
+      return {
+        id: thread.id,
+        title: thread.name || threadTitle(thread.preview) || "Untitled conversation",
+        updatedAt: thread.updatedAt * 1000,
+        provider: thread.modelProvider,
+        active: thread.id === active,
+        ...(status ? { status } : {}),
+      };
+    });
   }
 
   async resumeThread(threadId: string): Promise<void> {
     await this.connect();
-    const session = this.session;
-    if (!session || session.threadId === threadId) {
+    if (!this.session || this.session.threadId === threadId) {
       return;
     }
-    if (session.turnActive) {
-      await this.interrupt();
+    // Seen now: a finished conversation's green or red dot goes once it is opened.
+    const status = this.runStatus.get(threadId);
+    if (status === "done" || status === "failed") this.setRunStatus(threadId, null);
+    const running = this.background.get(threadId);
+    if (running) {
+      // Still at work out of sight: show it as it is, no resume (the engine has it loaded and live).
+      this.background.delete(threadId);
+      const left = this.session;
+      if (left.threadId && left.turnActive) {
+        this.background.set(left.threadId, left);
+      } else {
+        this.dropSession(left);
+      }
+      this.session = running;
+      this.setRunStatus(threadId, running.turnActive ? "running" : null);
+    } else {
+      const session = this.parkCurrent();
+      if (!session) return;
+      await session.resume(threadId, this.effectiveSettings(), resolveWorkspaceRoot(), this.threadConfig());
+      this.markToolsFresh(threadId);
     }
-    this.approvals?.cancelAll();
-    this.queue.clear();
-    this.publishQueue();
-    await session.resume(threadId, this.effectiveSettings(), resolveWorkspaceRoot(), this.threadConfig());
-    this.markToolsFresh(threadId);
     await this.rememberThread(threadId);
+    this.refreshWaiting();
+    this.publishQueue();
     this.stateEmitter.fire();
+    this.pushHeader();
+    this.updateStatusBar();
   }
 
   async renameThread(threadId: string, title: string): Promise<void> {
@@ -465,6 +499,13 @@ export class DitfaController implements vscode.Disposable {
   }
 
   async deleteThread(threadId: string): Promise<void> {
+    const running = this.background.get(threadId);
+    if (running) {
+      await this.interruptSession(running);
+      this.background.delete(threadId);
+      this.dropSession(running);
+    }
+    this.setRunStatus(threadId, null);
     await this.client?.request("thread/delete", { threadId });
     await this.store.remove(threadId);
     await this.advisor.forget(threadId);
@@ -543,9 +584,16 @@ export class DitfaController implements vscode.Disposable {
   }
 
   /** Starts a turn with input that is ready to go (or steers it into the running one). */
-  private async dispatch(text: string, labels: string[], input: UserInput[], mode: ChatMode): Promise<void> {
-    await this.applyStaleKeys();
-    const session = this.session;
+  private async dispatch(
+    text: string,
+    labels: string[],
+    input: UserInput[],
+    mode: ChatMode,
+    target?: ThreadSession,
+  ): Promise<void> {
+    // A conversation running in the background is never restarted under it for stale keys.
+    if (!target || target === this.session) await this.applyStaleKeys();
+    const session = target ?? this.session;
     if (!session) {
       return;
     }
@@ -555,12 +603,17 @@ export class DitfaController implements vscode.Disposable {
         await this.startThread(session, mode);
         this.markToolsFresh(session.threadId);
         await this.rememberThread(session.threadId);
+        // The history names a conversation after its first message, in the user's own words.
+        const title = threadTitle(text);
+        if (session.threadId && title) {
+          void this.client?.request("thread/name/set", { threadId: session.threadId, name: title }).catch(() => undefined);
+        }
       }
       this.budgetTripped = false;
       await session.send({ text, attachments: labels }, input, this.turnOptions(mode));
     } catch (error) {
       this.logger.error("failed to start turn", error);
-      this.queue.pause();
+      this.queueOf(session).pause();
       this.publishQueue();
       void vscode.window.showErrorMessage(
         `Ditfa could not start the turn: ${error instanceof Error ? error.message : String(error)}`,
@@ -870,9 +923,17 @@ export class DitfaController implements vscode.Disposable {
 
   /** Stop means stop: a turn that does not end promptly loses its engine. */
   async interrupt(): Promise<void> {
-    this.advisor.cancelAll();
-    const session = this.session;
-    if (!session?.turnActive) {
+    if (this.session) await this.interruptSession(this.session);
+  }
+
+  /** Stops one conversation's turn; the others keep running. */
+  private async interruptSession(session: ThreadSession): Promise<void> {
+    this.advisor.cancelThread(session.threadId);
+    if (session !== this.session) {
+      if (session.turnActive) await session.interrupt().catch((error: unknown) => this.logger.error("interrupt failed", error));
+      return;
+    }
+    if (!session.turnActive) {
       return;
     }
     this.stopRequested = true;
@@ -896,7 +957,11 @@ export class DitfaController implements vscode.Disposable {
   }
 
   async compact(): Promise<void> {
-    await this.session?.compact();
+    if (!this.session?.threadId) {
+      void vscode.window.showInformationMessage("Nothing to compact yet: this conversation is empty.");
+      return;
+    }
+    await this.session.compact();
   }
 
   async runSlashCommand(id: string): Promise<void> {
@@ -1093,18 +1158,24 @@ export class DitfaController implements vscode.Disposable {
       return [];
     }
 
-    // An empty query means "what am I working on": offer the open tabs.
+    const relative = (uri: vscode.Uri) => vscode.workspace.asRelativePath(uri, roots.length > 1);
+    const fromUris = (uris: readonly vscode.Uri[]): FileSuggestion[] =>
+      uris.map((uri) => ({ label: uri.path.split("/").pop() ?? uri.fsPath, path: relative(uri), kind: "file" as const }));
+
+    // An empty query means "what am I working on": the open tabs of this workspace, then its files.
     if (query.length === 0) {
-      return vscode.window.tabGroups.all
+      const seen = new Set<string>();
+      const tabs = vscode.window.tabGroups.all
         .flatMap((group) => group.tabs)
         .flatMap((tab) => (tab.input instanceof vscode.TabInputText ? [tab.input.uri] : []))
-        .filter((uri) => uri.scheme === "file")
-        .slice(0, limit)
-        .map((uri) => ({
-          label: uri.path.split("/").pop() ?? uri.fsPath,
-          path: vscode.workspace.asRelativePath(uri, false),
-          kind: "file" as const,
-        }));
+        .filter((uri) => uri.scheme === "file" && vscode.workspace.getWorkspaceFolder(uri) !== undefined)
+        .filter((uri) => !seen.has(uri.fsPath) && seen.add(uri.fsPath) !== undefined)
+        .slice(0, limit);
+      if (tabs.length >= limit) return fromUris(tabs);
+      // With no file open the list used to stay empty, so "@" seemed to do nothing.
+      const more = await vscode.workspace.findFiles("**/*", FILE_SEARCH_EXCLUDE, limit * 2);
+      const rest = more.filter((uri) => !seen.has(uri.fsPath)).slice(0, limit - tabs.length);
+      return fromUris([...tabs, ...rest]);
     }
 
     try {
@@ -1119,7 +1190,7 @@ export class DitfaController implements vscode.Disposable {
       return response.files.slice(0, limit).map((file) => ({
         label: file.file_name,
         path: roots.length === 1 ? file.path : join(file.root, file.path),
-        kind: "file" as const,
+        kind: (file as { match_type?: string }).match_type === "directory" ? ("folder" as const) : ("file" as const),
       }));
     } catch (error) {
       this.logger.debug(
@@ -1127,16 +1198,8 @@ export class DitfaController implements vscode.Disposable {
           error instanceof Error ? error.message : String(error)
         }`,
       );
-      const uris = await vscode.workspace.findFiles(
-        `**/*${query.replace(/[*?[\]{}]/g, "")}*`,
-        "**/{node_modules,target,dist,.git}/**",
-        limit,
-      );
-      return uris.map((uri) => ({
-        label: uri.path.split("/").pop() ?? uri.fsPath,
-        path: vscode.workspace.asRelativePath(uri, false),
-        kind: "file" as const,
-      }));
+      const uris = await vscode.workspace.findFiles(`**/*${query.replace(/[*?[\]{}]/g, "")}*`, FILE_SEARCH_EXCLUDE, limit);
+      return fromUris(uris);
     }
   }
 
@@ -1708,6 +1771,7 @@ export class DitfaController implements vscode.Disposable {
     this.queueEmitter.dispose();
     this.chimeEmitter.dispose();
     this.openAdvisorEmitter.dispose();
+    this.threadsEmitter.dispose();
     this.advisor.cancelAll();
     for (const subscription of this.subscriptions) {
       subscription.dispose();
@@ -1777,7 +1841,7 @@ export class DitfaController implements vscode.Disposable {
 
   private wireClient(client: AppServerClient): void {
     client.onNotification((notification) => {
-      this.session?.handleNotification(notification);
+      this.routeNotification(notification);
       this.account?.handleNotification(notification);
       if (notification.method === "serverRequest/resolved") {
         this.approvals?.serverResolved(notification.params.requestId);
@@ -1791,8 +1855,181 @@ export class DitfaController implements vscode.Disposable {
     });
   }
 
-  private async startServices(client: AppServerClient): Promise<void> {
+  /**
+   * One session per conversation. The open one is `this.session`; a conversation left while its turn runs keeps
+   * going in `background` and its row in the history shows how it is doing.
+   */
+  private createSession(client: AppServerClient): ThreadSession {
     const session = new ThreadSession(client, this.logger, this.store);
+    const shown = () => this.session === session;
+    const subscriptions: vscode.Disposable[] = [
+      session.onEntry((entry) => shown() && this.entryEmitter.fire(entry)),
+      session.onRemoveEntry((id) => shown() && this.removeEmitter.fire(id)),
+      session.onReset(() => shown() && this.stateEmitter.fire()),
+      session.onPlan(({ plan, explanation }) => {
+        if (shown()) this.patchEmitter.fire({ plan, planExplanation: explanation });
+      }),
+      session.onUsage((usage) => {
+        if (!shown()) return;
+        this.patchEmitter.fire({ tokenUsage: usage });
+        this.enforceBudget(session);
+      }),
+      session.onTurnActiveChanged((active) => this.onTurnActive(session, active)),
+      session.onContextChanged(() => {
+        if (!shown()) return;
+        this.pushHeader();
+        this.updateStatusBar();
+      }),
+      session.onFileChangeApplied((entry) => {
+        const skips = this.approvals?.takeSkips(entry.id);
+        if (skips) {
+          void this.hunkReview.applySkips(entry, skips).then(() => this.tellAgentWhatWasLeftOut(session));
+        }
+      }),
+      session.onLoopDetected((command) => {
+        session.notice(`Stopped: the agent ran \`${command}\` six times in a row without progress.`, "warning");
+        void this.interruptSession(session);
+      }),
+    ];
+    this.sessionSubscriptions.set(session, subscriptions);
+    return session;
+  }
+
+  private dropSession(session: ThreadSession): void {
+    for (const subscription of this.sessionSubscriptions.get(session) ?? []) subscription.dispose();
+    this.sessionSubscriptions.delete(session);
+    this.queues.delete(session);
+    session.dispose();
+  }
+
+  private disposeSessions(): void {
+    for (const session of [...this.sessionSubscriptions.keys()]) this.dropSession(session);
+    this.background.clear();
+  }
+
+  /** Every notification goes to the session of the conversation it is about. */
+  private routeNotification(notification: ServerNotification): void {
+    const params = notification.params as Record<string, unknown> | undefined;
+    const threadId =
+      params && typeof params.threadId === "string"
+        ? params.threadId
+        : notification.method === "thread/started"
+          ? notification.params.thread.id
+          : null;
+    const owner = threadId ? this.background.get(threadId) : undefined;
+    (owner ?? this.session)?.handleNotification(notification);
+  }
+
+  private onTurnActive(session: ThreadSession, active: boolean): void {
+    const threadId = session.threadId;
+    const shown = this.session === session;
+    if (active) {
+      if (threadId) this.setRunStatus(threadId, "running");
+    } else if (threadId) {
+      const status = session.lastTurnStatus;
+      // A finished conversation the user is looking at needs no mark; one they left shows green (or red) until opened.
+      this.setRunStatus(threadId, status === "interrupted" ? null : shown ? null : status === "failed" ? "failed" : "done");
+    }
+    if (shown) {
+      this.patchEmitter.fire({ turnActive: active });
+      this.updateStatusBar();
+      if (!active) {
+        clearTimeout(this.stopTimer);
+        this.approvals?.cancelThread(threadId);
+        void this.account?.refreshRateLimits();
+        void this.afterTurn(session);
+      }
+      return;
+    }
+    if (!active) {
+      this.approvals?.cancelThread(threadId);
+      void this.afterBackgroundTurn(session);
+    }
+  }
+
+  /** A conversation running out of sight finished: say so, send what was queued for it, or let it go. */
+  private async afterBackgroundTurn(session: ThreadSession): Promise<void> {
+    const status = session.lastTurnStatus ?? "completed";
+    const queue = this.queueOf(session);
+    if (status !== "completed") queue.pause();
+    if (status !== "interrupted" && queue.size === 0) this.notifyTurnFinished(session, status);
+    const next = status === "completed" ? queue.next() : undefined;
+    if (next) {
+      await this.dispatch(next.text, next.payload.attachments, next.payload.input, next.payload.mode, session);
+      return;
+    }
+    const threadId = session.threadId;
+    if (this.session !== session && !session.turnActive && threadId && this.background.get(threadId) === session) {
+      this.background.delete(threadId);
+      this.dropSession(session);
+      this.threadsEmitter.fire();
+    }
+  }
+
+  private setRunStatus(threadId: string, status: ThreadRunStatus | null): void {
+    if ((this.runStatus.get(threadId) ?? null) === status) return;
+    if (status) this.runStatus.set(threadId, status);
+    else this.runStatus.delete(threadId);
+    this.threadsEmitter.fire();
+  }
+
+  /** Conversations waiting on an approval or a question show amber in the history. */
+  private refreshWaiting(): void {
+    const waiting = this.approvals?.waitingThreads() ?? new Set<string>();
+    let changed = false;
+    for (const [threadId, status] of this.runStatus) {
+      if (status === "waiting" && !waiting.has(threadId)) {
+        this.runStatus.set(threadId, this.background.get(threadId)?.turnActive || this.session?.threadId === threadId ? "running" : "done");
+        changed = true;
+      }
+    }
+    for (const threadId of waiting) {
+      if (threadId !== this.session?.threadId && this.runStatus.get(threadId) !== "waiting") {
+        this.runStatus.set(threadId, "waiting");
+        changed = true;
+      }
+    }
+    if (changed) this.threadsEmitter.fire();
+  }
+
+  /** How each conversation is doing, for the dots in the history. */
+  runStatuses(): Record<string, ThreadRunStatus> {
+    return Object.fromEntries(this.runStatus);
+  }
+
+  /**
+   * Leaves the open conversation for another. A running one keeps going in the background; an idle one's session
+   * is reused for the next conversation, so nothing piles up.
+   */
+  private parkCurrent(): ThreadSession | undefined {
+    const current = this.session;
+    if (!current || !this.client) return undefined;
+    const threadId = current.threadId;
+    if (threadId && current.turnActive) {
+      this.background.set(threadId, current);
+      this.setRunStatus(threadId, this.approvals?.waitingThreads().has(threadId) ? "waiting" : "running");
+      const fresh = this.createSession(this.client);
+      this.session = fresh;
+      return fresh;
+    }
+    return current;
+  }
+
+  private queueOf(session: ThreadSession): MessageQueue<QueuedPayload> {
+    let queue = this.queues.get(session);
+    if (!queue) {
+      queue = new MessageQueue<QueuedPayload>();
+      this.queues.set(session, queue);
+    }
+    return queue;
+  }
+
+  /** The open conversation's queue. A blank window, before the engine is up, gets one that is kept for it. */
+  private get queue(): MessageQueue<QueuedPayload> {
+    return this.session ? this.queueOf(this.session) : this.idleQueue;
+  }
+
+  private async startServices(client: AppServerClient): Promise<void> {
     const approvals = new ApprovalService(this.logger, (itemId) => this.lookupFileChanges(itemId));
     const account = new AccountManager(client, this.logger);
     const providers = new ProviderRegistry(client, this.logger, () => this.customProviders.providerInfos());
@@ -1801,50 +2038,20 @@ export class DitfaController implements vscode.Disposable {
       request.method === "item/tool/call" ? this.advisor.handleCall(request.params) : approvals.handle(request),
     );
 
-    this.session = session;
     this.approvals = approvals;
+    const session = this.createSession(client);
+    this.session = session;
     this.account = account;
     this.providers = providers;
 
     this.serviceSubscriptions.push(
-      session,
       approvals,
       account,
-      session.onEntry((entry) => this.entryEmitter.fire(entry)),
-      session.onRemoveEntry((id) => this.removeEmitter.fire(id)),
-      session.onReset(() => this.stateEmitter.fire()),
-      session.onPlan(({ plan, explanation }) =>
-        this.patchEmitter.fire({ plan, planExplanation: explanation }),
-      ),
-      session.onUsage((usage) => {
-        this.patchEmitter.fire({ tokenUsage: usage });
-        this.enforceBudget(session);
+      { dispose: () => this.disposeSessions() },
+      approvals.onChange(() => {
+        this.patchEmitter.fire({ approvals: approvals.pendingFor(this.session?.threadId ?? null) });
+        this.refreshWaiting();
       }),
-      session.onTurnActiveChanged((active) => {
-        this.patchEmitter.fire({ turnActive: active });
-        this.updateStatusBar();
-        if (!active) {
-          clearTimeout(this.stopTimer);
-          this.approvals?.cancelAll();
-          void account.refreshRateLimits();
-          void this.afterTurn(session);
-        }
-      }),
-      session.onContextChanged(() => {
-        this.pushHeader();
-        this.updateStatusBar();
-      }),
-      session.onFileChangeApplied((entry) => {
-        const skips = approvals.takeSkips(entry.id);
-        if (skips) {
-          void this.hunkReview.applySkips(entry, skips).then(() => this.tellAgentWhatWasLeftOut(session));
-        }
-      }),
-      session.onLoopDetected((command) => {
-        session.notice(`Stopped: the agent ran \`${command}\` six times in a row without progress.`, "warning");
-        void this.interrupt();
-      }),
-      approvals.onChange((pending) => this.patchEmitter.fire({ approvals: pending })),
       account.onChange(() => {
         void this.refreshProviderReady();
         this.pushHeader();
@@ -1972,6 +2179,8 @@ export class DitfaController implements vscode.Disposable {
     }
     this.serviceSubscriptions = [];
     this.session = undefined;
+    this.runStatus.clear();
+    this.threadsEmitter.fire();
     this.approvals = undefined;
     this.account = undefined;
     this.providers = undefined;
@@ -2113,11 +2322,24 @@ export class DitfaController implements vscode.Disposable {
   private contextConfig(): Record<string, JsonValue> {
     const settings = this.effectiveSettings();
     const model = settings.model || this.session?.snapshot().context?.model || this.configuredModel;
-    // Before the model list has loaded nothing is known about the model: the engine's default is the safe choice.
+    // The list may not have loaded yet (the first message of a window): a cloud model still gets the full window.
     const caps = model ? this.modelCaps.get(model) : undefined;
-    if (!caps) return {};
-    const limits = contextLimits(caps.contextWindow, settings.provider === "ditfa");
+    const local = this.isLocalProvider(settings.provider);
+    const limits = contextLimits(caps?.contextWindow ?? null, local ? "local" : "cloud");
     return limits ? { model_context_window: limits.window, model_auto_compact_token_limit: limits.compactAt } : {};
+  }
+
+  /** A model server on this machine or the local network, where windows are small. */
+  private isLocalProvider(id: string): boolean {
+    if (BUILT_IN_PROVIDERS.some((provider) => provider.id === id && provider.kind === "local")) return true;
+    const custom = this.customProviders.list().find((provider) => provider.id === id);
+    if (!custom) return false;
+    try {
+      const host = new URL(custom.baseUrl).hostname;
+      return /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[::1\]|.*\.local$)/.test(host);
+    } catch {
+      return false;
+    }
   }
 
   /** A new thread, with the advisor tool (tools are fixed when a thread starts). */
@@ -2357,11 +2579,14 @@ export class DitfaController implements vscode.Disposable {
     this.pushHeader();
   }
 
+  /** The edit an approval is about, in whichever conversation asked for it. */
   private lookupFileChanges(itemId: string): FileChangeSummary[] {
-    const entry = this.session
-      ?.snapshot()
-      .entries.find((candidate) => candidate.id === itemId);
-    return entry?.kind === "fileChange" ? entry.changes : [];
+    for (const session of [this.session, ...this.background.values()]) {
+      if (!session?.hasEntry(itemId)) continue;
+      const entry = session.snapshot().entries.find((candidate) => candidate.id === itemId);
+      if (entry?.kind === "fileChange") return entry.changes;
+    }
+    return [];
   }
 
   private findChange(entryId: string, path: string): FileChangeSummary | undefined {

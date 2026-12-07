@@ -3,6 +3,10 @@
 const icon = (body: string) =>
   `<svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 
+/** A 24-unit drawing, for shapes that need the finer grid (the settings cog). */
+const icon24 = (body: string) =>
+  `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+
 export const icons = {
   copy: icon('<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/>'),
   retry: icon('<path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M13.5 2.5v3h-3"/>'),
@@ -35,7 +39,7 @@ export const icons = {
   slash: icon('<path d="M10.5 2.5 5.5 13.5"/>'),
   updown: icon('<path d="m5.5 6 2.5-2.5L10.5 6M5.5 10l2.5 2.5 2.5-2.5"/>'),
   selection: icon('<path d="M3 4.5h10M3 8h6M3 11.5h8"/><path d="M12 9.5v4M10 11.5h4"/>'),
-  gear: icon('<circle cx="8" cy="8" r="2"/><path d="M8 1.8v1.6M8 12.6v1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M1.8 8h1.6M12.6 8h1.6M3.6 12.4l1.1-1.1M11.3 4.7l1.1-1.1"/>'),
+  gear: icon24('<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>'),
   at: icon('<circle cx="8" cy="8" r="2.6"/><path d="M10.6 5.4V9a1.7 1.7 0 0 0 3.4 0V8a6 6 0 1 0-2.4 4.8"/>'),
   chevron: icon('<path d="m5 6.5 3 3 3-3"/>'),
   caret: icon('<path d="m6 4.5 3.5 3.5L6 11.5"/>'),
@@ -58,6 +62,9 @@ export const icons = {
   warn: icon('<path d="M8 2.5 1.8 13h12.4zM8 6.5v3M8 11.4v.1"/>'),
   key: icon('<circle cx="5.5" cy="10.5" r="3"/><path d="m7.7 8.3 5.3-5.3M11 5l2 2"/>'),
   cpu: icon('<rect x="4" y="4" width="8" height="8" rx="1.5"/><path d="M6.5 1.8V4M9.5 1.8V4M6.5 12v2.2M9.5 12v2.2M1.8 6.5H4M1.8 9.5H4M12 6.5h2.2M12 9.5h2.2"/>'),
+  image: icon('<rect x="2.5" y="3" width="11" height="10" rx="1.6"/><circle cx="6" cy="6.5" r="1.1"/><path d="m3 12 3.6-3.4 2.4 2.2 1.8-1.6 2.7 2.6"/>'),
+  bulb: icon('<path d="M6 12.5h4M6.6 14.5h2.8"/><path d="M8 1.8a4.2 4.2 0 0 0-2.6 7.5c.5.4.8 1 .8 1.6v.4h3.6v-.4c0-.6.3-1.2.8-1.6A4.2 4.2 0 0 0 8 1.8z"/>'),
+  wand: icon('<path d="m2.5 13.5 7.5-7.5M10 6l1.5-1.5 1 1L11 7z"/><path d="M5.5 2.5v2M4.5 3.5h2M12.5 9.5v2M11.5 10.5h2M13 2.5v1M12.5 3h1"/>'),
   folder: icon('<path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 2h4.5A1.5 1.5 0 0 1 14 6.5v5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z"/>'),
 };
 
