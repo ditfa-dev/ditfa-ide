@@ -656,6 +656,8 @@ export interface ModelChoice {
   /** Not on the user's plan: shown with a lock and the plan that unlocks it. */
   locked?: boolean;
   requiredPlan?: string | null;
+  /** Tokens the model takes, when the provider's list says (OpenRouter, Anthropic and others do) and nothing else is known. */
+  contextWindow?: number | null;
 }
 
 /** A provider as the model menu shows it: a tab, with whether it can answer right now. */

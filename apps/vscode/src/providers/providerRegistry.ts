@@ -160,24 +160,40 @@ export function parseModelList(body: unknown): ModelChoice[] {
         : typeof raw.name === "string"
           ? raw.name
           : id;
-    models.push({ id, label, description: null, efforts: [], isDefault: false });
+    models.push({ id, label, description: null, efforts: [], isDefault: false, contextWindow: listedWindow(raw) });
   }
   return models.sort((a, b) => b.id.localeCompare(a.id));
 }
 
+/** The window a `/models` entry states, under any of the names services use for it. */
+function listedWindow(raw: Record<string, unknown>): number | null {
+  for (const key of ["context_length", "context_window", "max_input_tokens", "max_context_length", "inputTokenLimit"]) {
+    const value = raw[key];
+    if (typeof value === "number" && Number.isFinite(value) && value > 0) return Math.floor(value);
+  }
+  const top = raw.top_provider as { context_length?: unknown } | undefined;
+  return typeof top?.context_length === "number" && top.context_length > 0 ? Math.floor(top.context_length) : null;
+}
+
 /**
  * The auth headers for a provider's `/models`. Anthropic's native API takes the key in `x-api-key` only: a key sent as
- * a bearer token as well is read as an OAuth token and the whole request is refused (401), which is why a valid key
- * once showed "rejected". A Claude OAuth token (`sk-ant-oat…`) is the one key that does go as a bearer token.
+ * a bearer token as well can be read as an OAuth token and the request refused (401).
  */
 export function modelListAuth(providerId: string, apiKey: string | undefined): Record<string, string> {
   if (!apiKey) return {};
   if (providerId !== "anthropic") return { Authorization: `Bearer ${apiKey}` };
-  const oauth = apiKey.startsWith("sk-ant-oat");
-  return {
-    "anthropic-version": "2023-06-01",
-    ...(oauth ? { Authorization: `Bearer ${apiKey}`, "anthropic-beta": "oauth-2025-04-20" } : { "x-api-key": apiKey }),
-  };
+  return { "anthropic-version": "2023-06-01", "x-api-key": apiKey };
+}
+
+/** The message an API put in its error body (`{"error":{"message":…}}`), cut short; never the key. */
+async function apiErrorMessage(response: Response): Promise<string> {
+  try {
+    const body = (await response.json()) as { error?: { message?: unknown } | string; message?: unknown };
+    const raw = typeof body.error === "string" ? body.error : (body.error?.message ?? body.message);
+    return typeof raw === "string" ? raw.replace(/\s+/g, " ").trim().slice(0, 200) : "";
+  } catch {
+    return "";
+  }
 }
 
 /** True when a local model server answers on `baseUrl`. */
@@ -374,7 +390,13 @@ export class ProviderRegistry {
       );
     }
     if (response.status === 401 || response.status === 403) {
-      throw new Error(`${provider.name} rejected the API key.`);
+      // The service's own words say why (a revoked key, a region, a missing permission), not only that it refused.
+      const detail = await apiErrorMessage(response);
+      throw new Error(
+        response.status === 401
+          ? `${provider.name} rejected the API key${detail ? `: ${detail}` : "."}`
+          : `${provider.name} refused the request (HTTP 403)${detail ? `: ${detail}` : "."}`,
+      );
     }
     if (!response.ok) {
       throw new Error(`${provider.name} answered HTTP ${response.status}.`);

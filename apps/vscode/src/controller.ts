@@ -144,7 +144,8 @@ export class DitfaController implements vscode.Disposable {
   private crashTimes: number[] = [];
   private restartTimer: NodeJS.Timeout | undefined;
   private stopTimer: NodeJS.Timeout | undefined;
-  private budgetTripped = false;
+  /** Sessions already stopped for going over ditfa.maxTokensPerTurn this turn. */
+  private readonly budgetTripped = new WeakSet<ThreadSession>();
   /** Set when a key for the selected provider is stored or the provider needs none. */
   private providerReady = false;
   /** The account's connected apps, read at most every 30 s; null until read, or when it cannot be. */
@@ -183,6 +184,8 @@ export class DitfaController implements vscode.Disposable {
   readonly onDidChangeThreads = this.threadsEmitter.event;
   /** Capabilities of the models the last catalog listed, for the composer's controls. */
   private readonly modelCaps = new Map<string, ModelCapabilitiesView>();
+  /** Windows a provider's own model list states, for models with no other capabilities known. */
+  private readonly listedWindows = new Map<string, number>();
   /** Display names of models seen in a catalog, kept across restarts so the composer never shows a bare id. */
   private modelLabels: Record<string, string> = {};
   /** The first Ditfa model the plan includes: what quick fixes and Tab use before a model is picked. */
@@ -451,7 +454,7 @@ export class DitfaController implements vscode.Disposable {
       const status = this.runStatus.get(thread.id);
       return {
         id: thread.id,
-        title: thread.name || threadTitle(thread.preview) || "Untitled conversation",
+        title: threadTitle(thread.name) || threadTitle(thread.preview) || "Untitled conversation",
         updatedAt: thread.updatedAt * 1000,
         provider: thread.modelProvider,
         active: thread.id === active,
@@ -609,7 +612,7 @@ export class DitfaController implements vscode.Disposable {
           void this.client?.request("thread/name/set", { threadId: session.threadId, name: title }).catch(() => undefined);
         }
       }
-      this.budgetTripped = false;
+      this.budgetTripped.delete(session);
       await session.send({ text, attachments: labels }, input, this.turnOptions(mode));
     } catch (error) {
       this.logger.error("failed to start turn", error);
@@ -1490,7 +1493,7 @@ export class DitfaController implements vscode.Disposable {
 
   /** Restarts the engine with the current keys, unless a turn is running (the next message does it then). */
   private async applyStaleKeys(): Promise<void> {
-    if (!this.keysStale || !this.client || this.session?.turnActive) return;
+    if (!this.keysStale || !this.client || this.session?.turnActive || this.backgroundRunning()) return;
     this.keysStale = false;
     await this.reconnect("custom provider keys changed");
   }
@@ -1629,6 +1632,7 @@ export class DitfaController implements vscode.Disposable {
       if (model.capabilities) {
         this.modelCaps.set(model.id, model.capabilities);
       }
+      if (model.contextWindow) this.listedWindows.set(model.id, model.contextWindow);
       if (model.label && model.label !== model.id && this.knownModelLabels()[model.id] !== model.label) {
         this.modelLabels = { ...this.knownModelLabels(), [model.id]: model.label };
         labelsChanged = true;
@@ -1870,9 +1874,9 @@ export class DitfaController implements vscode.Disposable {
         if (shown()) this.patchEmitter.fire({ plan, planExplanation: explanation });
       }),
       session.onUsage((usage) => {
-        if (!shown()) return;
-        this.patchEmitter.fire({ tokenUsage: usage });
+        // The limit holds for every conversation, the ones running out of sight too.
         this.enforceBudget(session);
+        if (shown()) this.patchEmitter.fire({ tokenUsage: usage });
       }),
       session.onTurnActiveChanged((active) => this.onTurnActive(session, active)),
       session.onContextChanged(() => {
@@ -1964,6 +1968,13 @@ export class DitfaController implements vscode.Disposable {
       this.dropSession(session);
       this.threadsEmitter.fire();
     }
+    // New keys waited for this run to end.
+    if (!this.session?.turnActive) await this.applyStaleKeys();
+  }
+
+  /** Whether a conversation out of sight is still working; restarting the engine would cut it off. */
+  private backgroundRunning(): boolean {
+    return [...this.background.values()].some((session) => session.turnActive);
   }
 
   private setRunStatus(threadId: string, status: ThreadRunStatus | null): void {
@@ -2012,6 +2023,8 @@ export class DitfaController implements vscode.Disposable {
       this.session = fresh;
       return fresh;
     }
+    // The idle session is reused: what was held for the conversation being left must not follow into the next one.
+    this.queues.get(current)?.clear();
     return current;
   }
 
@@ -2067,6 +2080,8 @@ export class DitfaController implements vscode.Disposable {
     // Account state is a nicety; a failure here must not block the chat.
     await account.refresh();
     await this.refreshProviderReady();
+    // The model's size, known before the first message, sets the new conversation's window.
+    void this.modelCatalog().catch(() => undefined);
   }
 
   /** Brings back the conversation that was open, so a reload loses nothing. */
@@ -2159,13 +2174,13 @@ export class DitfaController implements vscode.Disposable {
 
   private enforceBudget(session: ThreadSession): void {
     const limit = readSettings().maxTokensPerTurn;
-    if (limit > 0 && !this.budgetTripped && session.turnActive && session.turnTokens > limit) {
-      this.budgetTripped = true;
+    if (limit > 0 && !this.budgetTripped.has(session) && session.turnActive && session.turnTokens > limit) {
+      this.budgetTripped.add(session);
       session.notice(
         `Stopped: this turn used more than the ${limit.toLocaleString()} token limit set in ditfa.maxTokensPerTurn.`,
         "warning",
       );
-      void this.interrupt();
+      void this.interruptSession(session);
     }
   }
 
@@ -2178,8 +2193,14 @@ export class DitfaController implements vscode.Disposable {
       subscription.dispose();
     }
     this.serviceSubscriptions = [];
+    const shownThread = this.session?.threadId;
     this.session = undefined;
-    this.runStatus.clear();
+    // A conversation still working out of sight when the engine went away was cut off: it shows red, not a silent
+    // stop. The open one says so in its own transcript.
+    if (shownThread) this.runStatus.delete(shownThread);
+    for (const [threadId, status] of this.runStatus) {
+      if (status === "running" || status === "waiting") this.runStatus.set(threadId, "failed");
+    }
     this.threadsEmitter.fire();
     this.approvals = undefined;
     this.account = undefined;
@@ -2325,7 +2346,8 @@ export class DitfaController implements vscode.Disposable {
     // The list may not have loaded yet (the first message of a window): a cloud model still gets the full window.
     const caps = model ? this.modelCaps.get(model) : undefined;
     const local = this.isLocalProvider(settings.provider);
-    const limits = contextLimits(caps?.contextWindow ?? null, local ? "local" : "cloud");
+    const listed = caps?.contextWindow ?? (model ? this.listedWindows.get(model) : undefined) ?? null;
+    const limits = contextLimits(listed, local ? "local" : "cloud");
     return limits ? { model_context_window: limits.window, model_auto_compact_token_limit: limits.compactAt } : {};
   }
 

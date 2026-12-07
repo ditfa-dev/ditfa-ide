@@ -68,7 +68,8 @@ export class ApprovalService implements vscode.Disposable {
   cancelThread(threadId: string | null): void {
     let changed = false;
     for (const [id, entry] of this.outstanding) {
-      if (threadId !== null && entry.threadId !== null && entry.threadId !== threadId) continue;
+      // A request that named no thread is cancelled with any turn; a named one only with its own conversation.
+      if (entry.threadId !== null && entry.threadId !== threadId) continue;
       this.outstanding.delete(id);
       entry.resolve(cancelAnswer(id, entry.request.kind));
       changed = true;

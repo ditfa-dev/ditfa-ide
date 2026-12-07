@@ -19,13 +19,6 @@ describe("Anthropic's model list", () => {
     expect(headers["anthropic-version"]).toBe("2023-06-01");
   });
 
-  it("sends a Claude OAuth token as a bearer token with the OAuth beta", () => {
-    const headers = modelListAuth("anthropic", "sk-ant-oat01-abc");
-    expect(headers.Authorization).toBe("Bearer sk-ant-oat01-abc");
-    expect(headers["x-api-key"]).toBeUndefined();
-    expect(headers["anthropic-beta"]).toBe("oauth-2025-04-20");
-  });
-
   it("keeps bearer auth for OpenAI-style providers, and sends nothing without a key", () => {
     expect(modelListAuth("openai", "sk-1")).toEqual({ Authorization: "Bearer sk-1" });
     expect(modelListAuth("anthropic", undefined)).toEqual({});
@@ -64,6 +57,21 @@ describe("approvals across conversations", () => {
 
     approvals.cancelAll();
     await expect(second).resolves.toEqual({ decision: "cancel" });
+  });
+});
+
+describe("ending a turn that had no conversation yet", () => {
+  it("leaves the other conversations' approvals alone", async () => {
+    const approvals = new ApprovalService(logger, () => []);
+    const other = approvals.handle({
+      id: 9,
+      method: "item/commandExecution/requestApproval",
+      params: { threadId: "b", turnId: "u", itemId: "i9", command: "ls", cwd: "/w" },
+    } as unknown as ServerRequest);
+    approvals.cancelThread(null);
+    expect(approvals.pendingFor("b")).toHaveLength(1);
+    approvals.cancelThread("b");
+    await expect(other).resolves.toEqual({ decision: "cancel" });
   });
 });
 
