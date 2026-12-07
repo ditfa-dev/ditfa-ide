@@ -499,6 +499,12 @@ export class DitfaController implements vscode.Disposable {
       if (!session) return;
       await session.resume(threadId, this.effectiveSettings(), resolveWorkspaceRoot(), this.threadConfig());
       this.markToolsFresh(threadId);
+      // What was queued for it before a restart cut it off comes back, paused.
+      const kept = this.heldQueues.get(threadId);
+      if (kept) {
+        this.heldQueues.delete(threadId);
+        this.queues.set(session, kept);
+      }
     }
     await this.rememberThread(threadId);
     this.refreshWaiting();
@@ -579,13 +585,11 @@ export class DitfaController implements vscode.Disposable {
       this.publishQueue();
       return;
     }
-    // Past the limit of conversations at work, the message waits for one of them to finish.
+    // Past the limit of conversations at work, the message goes back into the box, to send once one finishes.
     if (!session.turnActive && this.runningCount() >= settings.maxParallelConversations) {
-      this.queue.enqueue(text, labels, { input, attachments: labels, mode });
-      this.publishQueue();
-      session.notice(
-        `Waiting: ${this.runningCount()} conversations are already running (ditfa.maxParallelConversations). This message starts when one finishes.`,
-        "info",
+      this.composerEmitter.fire(text);
+      void vscode.window.showInformationMessage(
+        `${this.runningCount()} conversations are already running, the most at once (ditfa.maxParallelConversations). Send this when one finishes, or stop one.`,
       );
       return;
     }
@@ -636,7 +640,7 @@ export class DitfaController implements vscode.Disposable {
       }
       this.budgetTripped.delete(session);
       this.overflowRecovery.delete(session);
-      await session.send({ text, attachments: labels }, input, this.turnOptions(mode));
+      await session.send({ text, attachments: labels }, input, this.turnOptionsFor(session, mode));
     } catch (error) {
       this.logger.error("failed to start turn", error);
       this.queueOf(session).pause();
@@ -1529,6 +1533,18 @@ export class DitfaController implements vscode.Disposable {
     await this.reconnect("custom provider keys changed");
   }
 
+  /** Settings' Test button: asks the service anew (not the cached list) and says what came back. */
+  async testProvider(providerId: string): Promise<string> {
+    await this.connect();
+    this.providers?.forgetModels(providerId);
+    const catalog = await this.modelCatalog(providerId, true);
+    const name = catalog.providerLabel ?? providerId;
+    if (catalog.error) throw new Error(catalog.error);
+    if (catalog.models.length === 0) throw new Error(`${name} answered but listed no models.`);
+    const count = catalog.models.length;
+    return `${name} works: ${count} model${count === 1 ? "" : "s"} available.`;
+  }
+
   /** Every provider as a tab of the model menu, with whether it can answer now. */
   async providerTabs(): Promise<ProviderTab[]> {
     const providers = await this.providerChoices();
@@ -1558,7 +1574,11 @@ export class DitfaController implements vscode.Disposable {
     );
   }
 
-  async modelCatalog(providerId?: string): Promise<ModelCatalog> {
+  /**
+   * `strict` is Settings' key test: the service has to answer with its list; ids typed when a provider was added
+   * prove nothing about the key.
+   */
+  async modelCatalog(providerId?: string, strict = false): Promise<ModelCatalog> {
     await this.connect();
     const providers = await this.providerChoices();
     const activeProvider = this.effectiveProviderId();
@@ -1590,7 +1610,7 @@ export class DitfaController implements vscode.Disposable {
       }
       const apiKey = trusted?.keyEnv ? await this.keys.get(trusted.keyEnv) : undefined;
       const custom = provider?.userAdded ? this.customProviders.find(provider.id) : undefined;
-      if (custom) return { ...base, ...(await this.customModels(custom, apiKey)) };
+      if (custom) return { ...base, ...(await this.customModels(custom, apiKey, strict)) };
       const models = await this.providers.listModels(trusted?.provider ?? provider, apiKey);
       this.rememberCapabilities(models);
       return { ...base, models, error: null };
@@ -1603,6 +1623,7 @@ export class DitfaController implements vscode.Disposable {
   private async customModels(
     record: NonNullable<ReturnType<CustomProviderStore["find"]>>,
     apiKey: string | undefined,
+    strict = false,
   ): Promise<{ models: ModelChoice[]; error: string | null }> {
     const typed = record.models.map(
       (id): ModelChoice => ({ id, label: id, description: null, efforts: [], isDefault: false }),
@@ -1617,6 +1638,7 @@ export class DitfaController implements vscode.Disposable {
     }
     const models = [...listed, ...typed.filter((model) => !listed.some((other) => other.id === model.id))];
     this.rememberCapabilities(listed);
+    if (strict && listed.length === 0) return { models: [], error: failure ?? `${record.name} answered but listed no models.` };
     if (models.length > 0) return { models, error: null };
     return { models, error: failure ? `${failure} It may not list its models.` : `${record.name} did not list any models.` };
   }
@@ -1997,7 +2019,7 @@ export class DitfaController implements vscode.Disposable {
       this.overflowRecovery.set(session, "done");
       if (session.lastTurnStatus === "completed" && session.hasLastMessage) {
         session.notice("Sending your message again with the shorter context.", "info");
-        void session.resend(this.turnOptions()).catch((error: unknown) => {
+        void session.resend(this.turnOptionsFor(session)).catch((error: unknown) => {
           this.logger.error("resend after compaction failed", error);
           this.onTurnActive(session, false);
         });
@@ -2037,17 +2059,7 @@ export class DitfaController implements vscode.Disposable {
     }
     // New keys waited for this run to end.
     if (!this.session?.turnActive) await this.applyStaleKeys();
-    // A message held back by the limit on conversations at once can go now.
-    const shown = this.session;
-    if (
-      shown &&
-      !shown.turnActive &&
-      this.queue.size > 0 &&
-      !this.queue.isPaused &&
-      this.runningCount() < readSettings().maxParallelConversations
-    ) {
-      await this.sendNextQueued();
-    }
+
   }
 
   /** How many conversations are working right now, the open one included. */
@@ -2060,6 +2072,9 @@ export class DitfaController implements vscode.Disposable {
   /** Stops every conversation at work, the open one and those out of sight. */
   async interruptAll(): Promise<void> {
     const sessions = [...this.background.values(), ...(this.session ? [this.session] : [])].filter((session) => session.turnActive);
+    // Stopped means stopped: nothing queued starts on its own afterwards.
+    for (const session of sessions) this.queueOf(session).pause();
+    this.publishQueue();
     await Promise.all(sessions.map((session) => this.interruptSession(session)));
   }
 
@@ -2354,6 +2369,13 @@ export class DitfaController implements vscode.Disposable {
   /** Without a folder there is no workspace to sandbox writes into, so nothing is writable. */
   private applyFolderLimit<T extends ReturnType<typeof readSettings>>(settings: T): T {
     return workspaceRoots().length > 0 ? settings : { ...settings, ...READ_ONLY };
+  }
+
+  /** A conversation out of sight keeps its own model: the menu may have moved to another (or another provider). */
+  private turnOptionsFor(session: ThreadSession, mode: ChatMode = readSettings().chatMode): TurnOptions {
+    const options = this.turnOptions(mode);
+    const model = session !== this.session ? session.contextModel : null;
+    return model ? { ...options, settings: { ...options.settings, model } } : options;
   }
 
   private turnOptions(mode: ChatMode = readSettings().chatMode): TurnOptions {

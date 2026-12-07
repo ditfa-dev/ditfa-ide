@@ -276,12 +276,7 @@ export class ControllerSettingsSource implements SettingsDataSource, vscode.Disp
         this.emitter.fire();
         return;
       case "testProviderKey": {
-        const catalog = await this.controller.modelCatalog(action.providerId);
-        const name = catalog.providerLabel ?? action.providerId;
-        if (catalog.error) throw new Error(catalog.error);
-        if (catalog.models.length === 0) throw new Error(`${name} answered but listed no models.`);
-        const count = catalog.models.length;
-        return `${name} works: ${count} model${count === 1 ? "" : "s"} available.`;
+        return await this.controller.testProvider(action.providerId);
       }
       case "clearProviderKey": {
         if (this.controller.customProviders.find(action.providerId)) {

@@ -63,7 +63,7 @@ export class VoiceService implements vscode.Disposable {
   private dictationBytes = 0;
   /** Bumped on every finished phrase, so a preview of the one before never lands on the next. */
   private phraseGeneration = 0;
-  private interimInFlight = false;
+  private interimInFlight: AbortController | null = null;
   private framesSinceInterim = 0;
   private reply: AbortController | null = null;
   private history: LlmMessage[] = [];
@@ -283,26 +283,33 @@ export class VoiceService implements vscode.Disposable {
   private previewPhrase(): void {
     const speech = this.speech;
     this.framesSinceInterim += 1;
-    const every = speech?.label === "On this computer" ? INTERIM_FRAMES_LOCAL : INTERIM_FRAMES_ONLINE;
-    if (!speech || this.interimInFlight || this.framesSinceInterim < every || this.utteranceBytes < MIN_INTERIM_BYTES) return;
+    const offline = speech?.label === "On this computer";
+    // Online, each guess sends the phrase so far again, several times the speech time in all: only when asked for.
+    if (!speech || (!offline && !vscode.workspace.getConfiguration("ditfa").get<boolean>("voice.livePreviewOnline", false))) return;
+    const every = offline ? INTERIM_FRAMES_LOCAL : INTERIM_FRAMES_ONLINE;
+    if (this.interimInFlight || this.framesSinceInterim < every || this.utteranceBytes < MIN_INTERIM_BYTES) return;
     this.framesSinceInterim = 0;
-    this.interimInFlight = true;
+    const controller = new AbortController();
+    this.interimInFlight = controller;
     const generation = this.phraseGeneration;
     const audio = concat(this.utterance);
     void speech
-      .transcribe(encodeWav(audio), { language: this.language() })
+      .transcribe(encodeWav(audio), { language: this.language(), signal: controller.signal })
       .then((text) => {
         if (generation === this.phraseGeneration && this.view.active && this.view.mode === "dictation") this.set({ interim: text.trim() });
       })
       .catch(() => undefined)
       .finally(() => {
-        this.interimInFlight = false;
+        if (this.interimInFlight === controller) this.interimInFlight = null;
       });
   }
 
   private flushPhrase(): void {
     this.phraseGeneration += 1;
     this.framesSinceInterim = 0;
+    // The guess at this phrase is moot now: the phrase itself is on its way.
+    this.interimInFlight?.abort();
+    this.interimInFlight = null;
     const audio = concat(this.utterance);
     this.utterance = [];
     this.utteranceBytes = 0;
@@ -320,8 +327,11 @@ export class VoiceService implements vscode.Disposable {
         this.typed += 1;
         this.deps.insert(text);
         this.set({ transcript: text, interim: "" });
+      } else {
+        this.set({ interim: "" });
       }
     } catch (error) {
+      this.set({ interim: "" });
       this.fail(`Dictation failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   }

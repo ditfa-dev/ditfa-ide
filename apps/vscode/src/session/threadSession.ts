@@ -151,6 +151,11 @@ export class ThreadSession implements vscode.Disposable {
     return this.context?.threadId ?? null;
   }
 
+  /** The model this conversation runs on, as the engine reported it. */
+  get contextModel(): string | null {
+    return this.context?.model || null;
+  }
+
   get turnActive(): boolean {
     return this.activeTurnId !== null || this.turnStarting;
   }
@@ -959,13 +964,18 @@ export class ThreadSession implements vscode.Disposable {
   }
 }
 
+/** How services word a request that no longer fits the model's window. */
+const CONTEXT_FULL =
+  /context[_ ](length|window)[_ ]exceeded|maximum context length|exceeds the context window|prompt is too long|too many (input )?tokens|input (is )?too long|context length of \d+/i;
+
 /** Maps an engine error onto the one action that would fix it. */
 function suggestAction(error: TurnError): ErrorAction {
   const info = JSON.stringify(error.ditfaErrorInfo ?? "").toLowerCase();
   if (info.includes("unauthorized")) {
     return "signIn";
   }
-  if (info.includes("contextwindowexceeded")) {
+  // The engine tags a full window only when the service uses OpenAI's code; others say it in the message.
+  if (info.includes("contextwindowexceeded") || CONTEXT_FULL.test(error.message)) {
     return "compact";
   }
   if (info.includes("usagelimit") || info.includes("usagenotincluded") || info.includes("modelcap")) {

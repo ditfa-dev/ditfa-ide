@@ -720,6 +720,12 @@
           "description": "In voice mode, keep listening after each reply and stop when you go quiet.",
           "scope": "window"
         },
+        "ditfa.voice.livePreviewOnline": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "While you dictate online (Ditfa Voice or your OpenAI key), show a first guess at the phrase you are saying before you pause. Each guess sends the phrase so far again, so it uses several times the speech time. Offline dictation always shows it.",
+          "scope": "application"
+        },
         "ditfa.voice.autoSendDictation": {
           "type": "boolean",
           "default": false,

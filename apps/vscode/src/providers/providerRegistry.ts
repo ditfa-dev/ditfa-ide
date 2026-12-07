@@ -231,6 +231,11 @@ export class ProviderRegistry {
     this.modelCache.clear();
   }
 
+  /** Drops one provider's cached model list, so the next request asks the service again. */
+  forgetModels(providerId: string): void {
+    this.modelCache.delete(providerId);
+  }
+
   async listProviders(cwd?: string): Promise<ProviderInfo[]> {
     if (this.providerCache) {
       return this.providerCache;

@@ -181,4 +181,13 @@ describe("a full context window", () => {
     await settle();
     expect(requests.filter((request) => request.method === "thread/compact/start")).toHaveLength(1);
   });
+
+  it("is recognised from the service's words when the engine does not tag it", () => {
+    const { internals, say, start, finish } = harness();
+    start("A");
+    const message = "This model's maximum context length is 8192 tokens. However, your messages resulted in 9100 tokens.";
+    say({ method: "error", params: { threadId: "A", turnId: "turn-A", willRetry: false, error: { message, ditfaErrorInfo: "badRequest" } } });
+    finish("A", "failed", { message, ditfaErrorInfo: "badRequest" });
+    expect(internals.session!.lastTurnOverflowed).toBe(true);
+  });
 });
