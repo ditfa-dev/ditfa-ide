@@ -15,6 +15,13 @@ export interface ProviderInfo {
   kind: "account" | "apiKey" | "local";
   /** Where to get a key, shown when asking for one. */
   keyUrl?: string;
+  /**
+   * Added by the user in the settings panel (see `customProviders.ts`), so trusted with its own stored key. Only
+   * this extension builds these objects; config.toml fills named fields and can never set this one.
+   */
+  userAdded?: boolean;
+  /** Query parameters every request to this provider carries. */
+  query?: Record<string, string>;
 }
 
 /**
@@ -104,6 +111,9 @@ export function trustedEndpoint(provider: ProviderInfo): { provider: ProviderInf
   if (builtIn) {
     return { provider: builtIn, keyEnv: builtIn.envKey ?? (builtIn.id === "openai" ? OPENAI_KEY_ENV : null) };
   }
+  if (provider.userAdded) {
+    return { provider, keyEnv: provider.envKey };
+  }
   return provider.baseUrl && isLoopback(provider.baseUrl) ? { provider, keyEnv: null } : null;
 }
 
@@ -181,6 +191,8 @@ export class ProviderRegistry {
   constructor(
     private readonly client: AppServerClient,
     private readonly logger: Logger,
+    /** Providers the user added in the settings panel. */
+    private readonly userProviders: () => ProviderInfo[] = () => [],
   ) {}
 
   invalidate(): void {
@@ -229,6 +241,15 @@ export class ProviderRegistry {
       );
     }
 
+    // The user's own providers come last: a config entry (a project's, say) with the same id must not redirect
+    // the key stored for it.
+    for (const provider of this.userProviders()) {
+      if (merged.has(provider.id)) {
+        this.logger.warn(`config.toml also defines ${provider.id}; using the provider added in Ditfa Code`);
+      }
+      merged.set(provider.id, provider);
+    }
+
     this.providerCache = [...merged.values()];
     return this.providerCache;
   }
@@ -251,7 +272,7 @@ export class ProviderRegistry {
   }
 
   /** Lists the models `provider` offers. Throws with a readable reason. */
-  async listModels(provider: ProviderInfo | null, apiKey?: string): Promise<ModelChoice[]> {
+  async listModels(provider: ProviderInfo | null, apiKey?: string, extraHeaders?: Record<string, string>): Promise<ModelChoice[]> {
     const key = provider?.id ?? "default";
     const cached = this.modelCache.get(key);
     if (cached) {
@@ -262,7 +283,7 @@ export class ProviderRegistry {
     const models =
       usesServerCatalog || !provider?.baseUrl
         ? await this.listServerModels()
-        : await this.listRemoteModels(provider, apiKey);
+        : await this.listRemoteModels(provider, apiKey, extraHeaders);
     this.modelCache.set(key, models);
     return models;
   }
@@ -301,8 +322,12 @@ export class ProviderRegistry {
     });
   }
 
-  private async listRemoteModels(provider: ProviderInfo, apiKey?: string): Promise<ModelChoice[]> {
-    const headers: Record<string, string> = {};
+  private async listRemoteModels(
+    provider: ProviderInfo,
+    apiKey?: string,
+    extraHeaders: Record<string, string> = {},
+  ): Promise<ModelChoice[]> {
+    const headers: Record<string, string> = { ...extraHeaders };
     if (apiKey) {
       headers.Authorization = `Bearer ${apiKey}`;
       if (provider.id === "anthropic") {
@@ -313,7 +338,8 @@ export class ProviderRegistry {
 
     let response: Response;
     try {
-      response = await fetch(`${provider.baseUrl}/models`, {
+      const query = provider.query ? new URLSearchParams(provider.query).toString() : "";
+      response = await fetch(`${provider.baseUrl}/models${query ? `?${query}` : ""}`, {
         headers,
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       });

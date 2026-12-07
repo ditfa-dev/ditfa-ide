@@ -31,6 +31,9 @@ import {
   ProviderRegistry,
   type ProviderInfo,
 } from "@ditfa-ide/vscode/providers/providerRegistry";
+import { CustomProviderStore, customProviderConfig } from "@ditfa-ide/vscode/providers/customProviders";
+import type { CustomProviderInput } from "@ditfa-ide/contract/customProvider";
+import type { JsonValue } from "@ditfa-ide/protocol/generated/serde_json/JsonValue";
 import { MessageQueue } from "@ditfa-ide/core/session/messageQueue";
 import { IMPLEMENT_PLAN_PROMPT, modeNote, planFileName } from "@ditfa-ide/core/session/modes";
 import { connectedAppsKey, connectedAppsNote, type ConnectedApp } from "@ditfa-ide/core/session/connectors";
@@ -148,6 +151,10 @@ export class DitfaController implements vscode.Disposable {
   readonly localDictation: LocalDictation;
 
   private readonly keys: ApiKeys;
+  /** Model services the user added in the settings panel. */
+  readonly customProviders: CustomProviderStore;
+  /** A custom provider's key or headers changed: the engine restarts before the next message to pick them up. */
+  private keysStale = false;
   /** The Ditfa account: browser sign-in, plan, usage, and the keys the engine runs with. */
   readonly ditfa: DitfaAccount;
   /** Several models on one motion; their result goes to the agent, never straight to files. */
@@ -207,6 +214,7 @@ export class DitfaController implements vscode.Disposable {
     private readonly logger: Logger,
   ) {
     this.keys = new ApiKeys(context.secrets);
+    this.customProviders = new CustomProviderStore(context.globalState, this.keys);
     this.localDictation = new LocalDictation(context.globalStorageUri.fsPath, logger, () => this.pushHeader());
     this.ditfa = new DitfaAccount(context.secrets, this.keys, logger, this.extensionVersion());
     this.roundTable = new RoundTableService({
@@ -241,7 +249,7 @@ export class DitfaController implements vscode.Disposable {
     this.completion = new CompletionSetup({
       keys: this.keys,
       providers: async () =>
-        this.providers ? this.providers.listProviders(resolveWorkspaceRoot()) : BUILT_IN_PROVIDERS,
+        this.providers ? this.providers.listProviders(resolveWorkspaceRoot()) : this.offlineProviders(),
       chatProvider: () => this.effectiveProviderId(),
       chatModel: () =>
         readSettings().model ||
@@ -458,6 +466,7 @@ export class DitfaController implements vscode.Disposable {
     modeOverride: ChatMode | null = null,
   ): Promise<void> {
     await this.connect();
+    await this.applyStaleKeys();
     const session = this.session;
     if (!session) {
       void vscode.window.showWarningMessage("The Ditfa engine is not running yet.");
@@ -495,6 +504,7 @@ export class DitfaController implements vscode.Disposable {
 
   /** Starts a turn with input that is ready to go (or steers it into the running one). */
   private async dispatch(text: string, labels: string[], input: UserInput[], mode: ChatMode): Promise<void> {
+    await this.applyStaleKeys();
     const session = this.session;
     if (!session) {
       return;
@@ -1317,7 +1327,64 @@ export class DitfaController implements vscode.Disposable {
 
   async providerChoices(): Promise<ProviderInfo[]> {
     await this.connect();
-    return (await this.providers?.listProviders(resolveWorkspaceRoot())) ?? BUILT_IN_PROVIDERS;
+    return (await this.providers?.listProviders(resolveWorkspaceRoot())) ?? this.offlineProviders();
+  }
+
+  private offlineProviders(): ProviderInfo[] {
+    return [...BUILT_IN_PROVIDERS, ...this.customProviders.providerInfos()];
+  }
+
+  /**
+   * Adds or edits a custom provider. Its definition reaches the engine when a thread starts or resumes, its key and
+   * header values when the engine starts: a change restarts it (resuming the open thread), now or, while a turn
+   * runs, before the next message.
+   */
+  async saveCustomProvider(input: CustomProviderInput, editingId?: string): Promise<string> {
+    const { record, engineChanged } = await this.customProviders.save(input, editingId);
+    this.providers?.invalidate();
+    if (engineChanged) {
+      this.keysStale = true;
+      await this.applyStaleKeys();
+    }
+    await this.refreshProviderReady();
+    // Like a first key: with nothing else that can answer, the chat moves to the new provider.
+    if (editingId === undefined && !this.providerReady) {
+      await this.selectProvider(record.id);
+    }
+    this.pushHeader();
+    return record.id;
+  }
+
+  async removeCustomProvider(id: string): Promise<void> {
+    const removed = await this.customProviders.remove(id);
+    if (!removed) return;
+    this.providers?.invalidate();
+    // The engine no longer knows this provider, so a thread on it could not even resume.
+    if (this.effectiveProviderId() === id) {
+      await updateSetting("provider", "");
+      await updateSetting("model", "");
+      if (this.session?.threadId) await this.newThread();
+    }
+    if (removed.hasKey || removed.headerNames.length > 0) {
+      this.keysStale = true;
+      await this.applyStaleKeys();
+    }
+    await this.refreshProviderReady();
+    this.pushHeader();
+  }
+
+  async clearCustomProviderKey(id: string): Promise<void> {
+    if (!(await this.customProviders.clearKey(id))) return;
+    this.providers?.invalidate();
+    this.keysStale = true;
+    await this.applyStaleKeys();
+  }
+
+  /** Restarts the engine with the current keys, unless a turn is running (the next message does it then). */
+  private async applyStaleKeys(): Promise<void> {
+    if (!this.keysStale || !this.client || this.session?.turnActive) return;
+    this.keysStale = false;
+    await this.reconnect("custom provider keys changed");
   }
 
   /** Every provider as a tab of the model menu, with whether it can answer now. */
@@ -1380,12 +1447,35 @@ export class DitfaController implements vscode.Disposable {
         return { ...base, models: [], error: `${provider.name} is defined in your Ditfa config; pick its models by id.` };
       }
       const apiKey = trusted?.keyEnv ? await this.keys.get(trusted.keyEnv) : undefined;
+      const custom = provider?.userAdded ? this.customProviders.find(provider.id) : undefined;
+      if (custom) return { ...base, ...(await this.customModels(custom, apiKey)) };
       const models = await this.providers.listModels(trusted?.provider ?? provider, apiKey);
       this.rememberCapabilities(models);
       return { ...base, models, error: null };
     } catch (error) {
       return { ...base, models: [], error: error instanceof Error ? error.message : String(error) };
     }
+  }
+
+  /** What a custom provider's `/models` lists, else the ids typed when it was added. */
+  private async customModels(
+    record: NonNullable<ReturnType<CustomProviderStore["find"]>>,
+    apiKey: string | undefined,
+  ): Promise<{ models: ModelChoice[]; error: string | null }> {
+    const typed = record.models.map(
+      (id): ModelChoice => ({ id, label: id, description: null, efforts: [], isDefault: false }),
+    );
+    let listed: ModelChoice[] = [];
+    let failure: string | null = null;
+    try {
+      const provider = (await this.providerChoices()).find((candidate) => candidate.id === record.id);
+      listed = provider ? await this.providers!.listModels(provider, apiKey, await this.customProviders.headerValues(record)) : [];
+    } catch (error) {
+      failure = error instanceof Error ? error.message : String(error);
+    }
+    const models = [...listed, ...typed.filter((model) => !listed.some((other) => other.id === model.id))];
+    if (models.length > 0) return { models, error: null };
+    return { models, error: failure ? `${failure} It may not list its models.` : `${record.name} did not list any models.` };
   }
 
   /**
@@ -1475,7 +1565,8 @@ export class DitfaController implements vscode.Disposable {
       return;
     }
     await updateSetting("provider", id);
-    await updateSetting("model", "");
+    // The engine's default model belongs to another service; a custom provider starts on a model it named.
+    await updateSetting("model", this.customProviders.find(id)?.models[0] ?? "");
     this.providers?.invalidate();
     if (this.session?.threadId) {
       await this.newThread();
@@ -1536,7 +1627,7 @@ export class DitfaController implements vscode.Disposable {
   async runDoctor(): Promise<void> {
     const settings = readSettings();
     const stored: string[] = [];
-    for (const envKey of PROVIDER_ENV_KEYS) {
+    for (const envKey of [...PROVIDER_ENV_KEYS, ...this.customProviders.envNames()]) {
       if (await this.keys.has(envKey)) {
         stored.push(envKey);
       }
@@ -1608,12 +1699,17 @@ export class DitfaController implements vscode.Disposable {
       throw error;
     }
 
+    // The environment is read fresh below, so any key saved until now is in it.
+    this.keysStale = false;
     try {
       const client = await AppServerClient.start({
         executable: this.binary.path,
         cwd: resolveWorkspaceRoot(),
         ditfaHome: settings.ditfaHome || undefined,
-        env: { ...(await this.keys.environment([...PROVIDER_ENV_KEYS, DITFA_TOOLS_ENV])), ...settings.env },
+        env: {
+          ...(await this.keys.environment([...PROVIDER_ENV_KEYS, DITFA_TOOLS_ENV, ...this.customProviders.envNames()])),
+          ...settings.env,
+        },
         clientVersion: this.extensionVersion(),
         logger: this.logger,
       });
@@ -1652,7 +1748,7 @@ export class DitfaController implements vscode.Disposable {
     const session = new ThreadSession(client, this.logger, this.store);
     const approvals = new ApprovalService(this.logger, (itemId) => this.lookupFileChanges(itemId));
     const account = new AccountManager(client, this.logger);
-    const providers = new ProviderRegistry(client, this.logger);
+    const providers = new ProviderRegistry(client, this.logger, () => this.customProviders.providerInfos());
 
     client.setServerRequestHandler((request) => approvals.handle(request));
 
@@ -1948,9 +2044,13 @@ export class DitfaController implements vscode.Disposable {
     if (threadId && this.client === this.toolsClient && this.connectedApps) this.toolsFresh.add(threadId);
   }
 
-  /** Per-thread engine config: Ditfa's own tools join every thread of a signed-in editor. */
-  private threadConfig(): Record<string, string> | null {
-    return this.ditfa.toolsConfig();
+  /**
+   * Per-thread engine config: Ditfa's own tools join every thread of a signed-in editor, and the user's custom
+   * providers are defined for every thread, so one on any of them can start or resume.
+   */
+  private threadConfig(): Record<string, JsonValue> | null {
+    const config = { ...this.ditfa.toolsConfig(), ...customProviderConfig(this.customProviders.list()) };
+    return Object.keys(config).length > 0 ? config : null;
   }
 
   /** Sign-in or sign-out changes the keys the engine runs with, so it restarts with the new environment. */

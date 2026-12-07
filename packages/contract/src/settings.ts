@@ -7,7 +7,10 @@
  * a snapshot field, the limits on numbers, and what a valid MCP server is.
  */
 
+import type { CustomProviderInput, WireApi } from "./customProvider";
 import type { ChatMode, ConnectionState, ModelPrice, PermissionLevel } from "./index";
+
+export type { CustomProviderInput, WireApi } from "./customProvider";
 
 /** How Ditfa reaches models right now: a Ditfa account, the user's own key, or a local server. */
 export type AccountSource = "ditfa" | "apiKey" | "local";
@@ -149,8 +152,15 @@ export interface SettingsProvider {
   baseUrl?: string;
   /** Where to create a key for this provider; the panel links to it from the key form. */
   keyUrl?: string;
-  kind: "apiKey" | "local";
+  /** `custom`: a service the user added in the panel (see `CustomProviderInput`). */
+  kind: "apiKey" | "local" | "custom";
   status: ProviderStatus;
+  /** Custom providers: the API format they speak. */
+  wireApi?: WireApi;
+  /** Custom providers: the names of their extra headers. The values never leave the keychain. */
+  headerNames?: string[];
+  /** Custom providers: the model ids typed when it was added, used when `/models` is not available. */
+  modelIds?: string[];
 }
 
 export type QueueBehavior = "queue" | "steer";
@@ -378,6 +388,9 @@ export type SettingsAction =
    */
   | { type: "setProviderKey"; providerId: string; key: string }
   | { type: "clearProviderKey"; providerId: string }
+  /** Adds a custom provider, or with `providerId` edits that one (its id stays). The key goes to the keychain. */
+  | { type: "saveCustomProvider"; provider: CustomProviderInput; providerId?: string }
+  | { type: "removeCustomProvider"; providerId: string }
   /** `url` must be one of the snapshot's `links`, or `upgrade.url`. */
   | { type: "openLink"; url: string }
   /** `replace`: the server of that name is being edited, not added. */
@@ -425,7 +438,10 @@ export function actionKey(action: SettingsAction): string {
   switch (action.type) {
     case "setProviderKey":
     case "clearProviderKey":
+    case "removeCustomProvider":
       return `${action.type}:${action.providerId}`;
+    case "saveCustomProvider":
+      return action.providerId === undefined ? action.type : `${action.type}:${action.providerId}`;
     case "useLocalModel":
       return action.providerId === undefined ? action.type : `${action.type}:${action.providerId}`;
     case "removeMcpServer":

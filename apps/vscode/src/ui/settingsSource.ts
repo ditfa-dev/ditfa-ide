@@ -20,6 +20,7 @@ import {
 import type { DitfaController } from "@ditfa-ide/vscode/controller";
 import { readTerminalAccess, type DeviceBridgeService } from "@ditfa-ide/vscode/devices/deviceBridge";
 import { BUILT_IN_PROVIDERS, OPENAI_KEY_ENV, probeLocal, type ProviderInfo } from "@ditfa-ide/vscode/providers/providerRegistry";
+import { customKeyEnv, displayUrl } from "@ditfa-ide/vscode/providers/customProviders";
 import type { Logger } from "@ditfa-ide/vscode/util/logger";
 import { permissionFromSettings, readSettings, resolveWorkspaceRoot, updateSetting } from "@ditfa-ide/vscode/util/settings";
 import type { SettingsDataSource, SettingsSourceAction } from "./settingsPanel";
@@ -266,7 +267,20 @@ export class ControllerSettingsSource implements SettingsDataSource, vscode.Disp
         await this.controller.saveProviderKey(action.providerId, action.key);
         this.emitter.fire();
         return;
+      case "saveCustomProvider":
+        await this.controller.saveCustomProvider(action.provider, action.providerId);
+        this.emitter.fire();
+        return;
+      case "removeCustomProvider":
+        await this.controller.removeCustomProvider(action.providerId);
+        this.emitter.fire();
+        return;
       case "clearProviderKey": {
+        if (this.controller.customProviders.find(action.providerId)) {
+          await this.controller.clearCustomProviderKey(action.providerId);
+          this.emitter.fire();
+          return;
+        }
         const provider = BUILT_IN_PROVIDERS.find((candidate) => candidate.id === action.providerId);
         const env = provider ? keyEnv(provider) : null;
         if (env) await this.controller.forgetKey(env);
@@ -509,6 +523,28 @@ export class ControllerSettingsSource implements SettingsDataSource, vscode.Disp
   }
 
   private async providers(): Promise<SettingsProvider[]> {
+    const custom = await Promise.all(
+      this.controller.customProviders.list().map(async (record): Promise<SettingsProvider> => {
+        const key = record.hasKey ? await this.controller.storedKey(customKeyEnv(record.id)) : undefined;
+        return {
+          id: record.id,
+          name: record.name,
+          hasKey: Boolean(key),
+          ...(key ? { keyHint: `…${key.slice(-4)}` } : {}),
+          baseUrl: displayUrl(record),
+          kind: "custom",
+          // A key is optional here: a gateway on the local network may need none.
+          status: record.hasKey && !key ? "noKey" : "ready",
+          wireApi: record.wireApi,
+          headerNames: record.headerNames,
+          modelIds: record.models,
+        };
+      }),
+    );
+    return [...(await this.builtInProviders()), ...custom];
+  }
+
+  private async builtInProviders(): Promise<SettingsProvider[]> {
     return Promise.all(
       BUILT_IN_PROVIDERS.filter((provider) => provider.id !== "ditfa").map(async (provider) => {
         if (provider.kind === "local") {

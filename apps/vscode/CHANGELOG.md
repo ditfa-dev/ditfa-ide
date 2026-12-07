@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.3.0] — 2026-12-07
+
+### Added
+
+- **Custom providers.** Settings → Models → **Other providers** connects any model service that speaks the OpenAI Chat Completions or Responses API: a hosted service, a company gateway, or a server on your network. Give it a name, a base URL (https, or http on this machine or your local network) and, if needed, an API key, extra headers and model ids. Its models show in the chat's model menu like the built-in providers; ids it does not list can be typed. The key and header values stay in your system keychain, and nothing is written to config.toml. Services with only an Anthropic- or Gemini-style API are not supported; most offer an OpenAI-compatible endpoint.
+
 ## [1.2.0] — 2026-12-06
 
 ### Fixed

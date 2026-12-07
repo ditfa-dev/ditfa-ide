@@ -1111,6 +1111,16 @@ kbd,
   color: var(--muted);
   font-size: 12px;
 }
+.form-actions {
+  display: flex;
+  gap: 8px;
+}
+textarea.input {
+  height: auto;
+  min-height: 52px;
+  padding: 6px 8px;
+  resize: vertical;
+}
 
 /* Search results, loading and errors */
 .result-section {

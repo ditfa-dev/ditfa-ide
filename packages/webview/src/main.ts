@@ -1783,7 +1783,7 @@ function providerSetup(tab: ProviderTab): string {
     return `<div class="provider-setup-body">${localHelp({ id: tab.id, label: tab.label, detail: "", kind: "local", ready: false })}</div>`;
   }
   if (tab.kind === "custom") {
-    return `<div class="provider-setup-body"><p class="gate-form-note">${escapeHtml(tab.label)} is set up in your Ditfa config but does not answer.</p></div>`;
+    return `<div class="provider-setup-body"><p class="gate-form-note">${escapeHtml(tab.label)} is not ready. Check its URL and key under Keys, models and providers.</p></div>`;
   }
   return `<div class="provider-setup-body">
     <p class="setup-title">${escapeHtml(tab.label)}</p>

@@ -198,6 +198,40 @@ describe("actions", () => {
     expectRefused(action({ type: "setProviderKey", providerId: "openai", key: "sk-abc12345" }, null), "no snapshot");
   });
 
+  it("checks custom providers before they are saved, and never logs their secrets", () => {
+    const provider = { name: "Team gateway", baseUrl: "https://gw.example.com/v1", wireApi: "chat", key: "sk-secret-123456", headers: "api-key: hunter2-value", models: "a, b" };
+    expect(action({ type: "saveCustomProvider", provider })).toEqual({
+      ok: true,
+      message: { type: "action", action: { type: "saveCustomProvider", provider } },
+    });
+    const refusals = [
+      { ...provider, baseUrl: "http://gw.example.com/v1" },
+      { ...provider, key: "sk secret 123456" },
+      { ...provider, headers: "Authorization: Bearer sk-secret-123456" },
+      { ...provider, wireApi: "anthropic" },
+      { ...provider, name: 7 },
+    ];
+    for (const body of refusals) {
+      const result = action({ type: "saveCustomProvider", provider: body });
+      expect(result.ok, JSON.stringify(body.baseUrl)).toBe(false);
+      expect(JSON.stringify(result)).not.toContain("secret");
+    }
+    expectRefused(action({ type: "saveCustomProvider", provider, providerId: "openai" }), "only custom providers are edited");
+    expectRefused(action({ type: "saveCustomProvider", provider }, null), "no snapshot");
+    expectRefused(action({ type: "removeCustomProvider", providerId: "openai" }), "built-ins are not removed");
+
+    const withCustom: SettingsSnapshot = {
+      ...snapshot,
+      providers: [...snapshot.providers, { id: "custom-team-gateway", name: "Team gateway", kind: "custom", hasKey: true, status: "ready", headerNames: ["api-key"] }],
+    };
+    expectRefused(action({ type: "saveCustomProvider", provider }, withCustom), "the name is taken");
+    expect(
+      action({ type: "saveCustomProvider", provider: { ...provider, headers: "api-key: (saved)" }, providerId: "custom-team-gateway" }, withCustom),
+    ).toMatchObject({ ok: true, message: { action: { providerId: "custom-team-gateway" } } });
+    expect(action({ type: "removeCustomProvider", providerId: "custom-team-gateway" }, withCustom)).toMatchObject({ ok: true });
+    expect(action({ type: "clearProviderKey", providerId: "custom-team-gateway" }, withCustom)).toMatchObject({ ok: true });
+  });
+
   it("checks MCP servers before they are added, switched or removed", () => {
     expect(action({ type: "addMcpServer", name: " docs ", transport: "http", target: " https://mcp.example.com/mcp " })).toEqual({
       ok: true,
