@@ -104,7 +104,7 @@ const leader: Check<string> = (value, snapshot) =>
 
 /** One check per editable key. The mapped type makes a new key a compile error until it is checked. */
 const CHECKS: { [K in SettingKey]: Check<SettingValue<K>> } = {
-  "agent.defaultMode": oneOf("chat", "plan", "agent"),
+  "agent.defaultMode": oneOf("auto", "chat", "plan", "agent"),
   "agent.permission": oneOf("ask", "auto", "full"),
   "agent.allowNetwork": flag,
   "agent.maxTokensPerTurn": whole("agent.maxTokensPerTurn"),

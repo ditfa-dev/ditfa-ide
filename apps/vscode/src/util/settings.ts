@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 
 import type { AskForApproval, ReasoningEffort, SandboxMode, SandboxPolicy } from "@ditfa-ide/protocol";
-import type { ActivityMeta, ChatMode, ModelPrice, PermissionLevel } from "@ditfa-ide/contract";
+import { modeWrites, type ActivityMeta, type ChatMode, type ModelPrice, type PermissionLevel } from "@ditfa-ide/contract";
 import { cleanPrices } from "@ditfa-ide/contract/settings";
 
 export interface DitfaSettings {
@@ -31,7 +31,7 @@ export interface DitfaSettings {
 const VALID_EFFORTS: readonly string[] = ["minimal", "low", "medium", "high", "xhigh"];
 const VALID_APPROVALS: readonly string[] = ["untrusted", "on-request", "never"];
 const VALID_SANDBOXES: readonly string[] = ["read-only", "workspace-write", "danger-full-access"];
-const VALID_CHAT_MODES: readonly string[] = ["chat", "plan", "agent"];
+const VALID_CHAT_MODES: readonly string[] = ["auto", "chat", "plan", "agent"];
 const VALID_NOTIFY: readonly string[] = ["always", "unfocused", "never"];
 
 /** Keeps only the entries of `ditfa.activity.prices` that are usable prices. */
@@ -74,7 +74,7 @@ export function readSettings(scope?: vscode.Uri): DitfaSettings {
       ? (chatMode as ChatMode)
       : sandbox === "read-only"
         ? "plan"
-        : "agent",
+        : "auto",
     queueBehavior: config.get<string>("queueBehavior", "queue") === "steer" ? "steer" : "queue",
     notifyOnComplete: (VALID_NOTIFY.includes(notify) ? notify : "unfocused") as DitfaSettings["notifyOnComplete"],
     chime: config.get<boolean>("chime", true),
@@ -134,7 +134,7 @@ export const READ_ONLY: { approvalPolicy: AskForApproval; sandboxMode: SandboxMo
 export function settingsForTurn<T extends Pick<DitfaSettings, "approvalPolicy" | "sandboxMode" | "chatMode">>(
   settings: T,
 ): T {
-  if (settings.chatMode !== "agent") {
+  if (!modeWrites(settings.chatMode)) {
     return { ...settings, ...READ_ONLY };
   }
   // An old read-only setting is the 0.3 Plan mode, not a permission: Agent turns may write.

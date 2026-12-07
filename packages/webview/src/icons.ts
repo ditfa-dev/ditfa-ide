@@ -45,6 +45,8 @@ export const icons = {
   tool: icon('<path d="M10.5 2.5a3 3 0 0 0-3.8 3.8L2.5 10.5v3h3l4.2-4.2a3 3 0 0 0 3.8-3.8L11.5 7.5l-2-.9-.9-2z"/>'),
   search: icon('<circle cx="7" cy="7" r="4.2"/><path d="m10.2 10.2 3.3 3.3"/>'),
   globe: icon('<circle cx="8" cy="8" r="5.8"/><path d="M2.2 8h11.6M8 2.2c2 1.8 2 9.8 0 11.6M8 2.2c-2 1.8-2 9.8 0 11.6"/>'),
+  upload: icon('<path d="M8 10.5V2.5M5 5.5l3-3 3 3"/><path d="M2.5 10v1.5A2 2 0 0 0 4.5 13.5h7a2 2 0 0 0 2-2V10"/>'),
+  info: icon('<circle cx="8" cy="8" r="6"/><path d="M8 7.2V11M8 5h.01"/>'),
   undo: icon('<path d="M5.5 3 2.5 6l3 3"/><path d="M2.5 6H10a3.5 3.5 0 0 1 0 7H6"/>'),
   eye: icon('<path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/>'),
   pencil: icon('<path d="m10.5 3 2.5 2.5L6 12.5l-3 .5.5-3z"/>'),

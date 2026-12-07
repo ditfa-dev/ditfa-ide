@@ -101,7 +101,7 @@ export class ThreadSession implements vscode.Disposable {
   private readonly turnModes = new Map<string, ChatMode>();
   /** How the latest turn ended: the queue holds back after a failure or a Stop. */
   private lastStatus: "completed" | "failed" | "interrupted" | null = null;
-  private pendingMode: ChatMode = "agent";
+  private pendingMode: ChatMode = "auto";
   private commandCounts = new Map<string, number>();
   private clientMessageCounter = 0;
   /** Things the agent should hear with the next message, such as hunks the user undid. */
@@ -763,7 +763,7 @@ export class ThreadSession implements vscode.Disposable {
   private stampMode(entry: ChatEntry): ChatEntry {
     if (entry.kind !== "assistant" || entry.mode || !entry.turnId) return entry;
     const mode = this.turnModes.get(entry.turnId);
-    return mode && mode !== "agent" ? { ...entry, mode } : entry;
+    return mode && mode !== "agent" && mode !== "auto" ? { ...entry, mode } : entry;
   }
 
   private remove(id: string): void {

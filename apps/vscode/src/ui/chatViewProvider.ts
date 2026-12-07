@@ -268,7 +268,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         break;
 
       case "restoreCheckpoint":
-        await controller.restoreCheckpoint(message.turnId);
+        await controller.restoreCheckpoint(message.turnId, message.confirmed === true);
         break;
 
       case "revertHunks":

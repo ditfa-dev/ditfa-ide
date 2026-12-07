@@ -618,12 +618,14 @@
           "type": "string",
           "enum": [
             "",
+            "auto",
             "chat",
             "plan",
             "agent"
           ],
           "enumDescriptions": [
             "Remember the last mode chosen in the chat",
+            "Decide for each message: answer, or plan the work, do it and check it",
             "Answer and explain; never edits files",
             "Write a step-by-step plan first, then implement it when you say so",
             "Edit files and run commands to finish the task"

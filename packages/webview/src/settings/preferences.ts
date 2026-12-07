@@ -111,6 +111,7 @@ export function agentGroups(ctx: ViewContext): Group[] {
           "agent-mode",
           { label: "Start new conversations in", description: "You can switch for any message from the chat.", keywords: "mode" },
           [
+            { value: "auto", label: "Auto", detail: "Decides for each message: answers, or plans and does the work, checking it at the end." },
             { value: "chat", label: "Chat", detail: "Answers and explains. Leaves your files alone." },
             { value: "plan", label: "Plan", detail: "Reads the code and writes a plan before anything changes." },
             { value: "agent", label: "Agent", detail: "Edits files and runs commands until the task is done." },

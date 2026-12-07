@@ -382,6 +382,11 @@ export class ControllerSettingsSource implements SettingsDataSource, vscode.Disp
     try {
       const list = await this.controller.ditfa.cloud.connectors();
       this.connectorSlugs = new Map(list.connectors.flatMap((item) => (item.slug ? [[item.id, item.slug] as const] : [])));
+      this.controller.noteConnectedApps(
+        list.connectors.flatMap((item) =>
+          item.installed && item.status !== "needs_reconnect" && item.slug ? [{ name: item.name, slug: item.slug }] : [],
+        ),
+      );
       let available = 0;
       const missing: CloudConnector[] = [];
       const items = list.connectors.map((item): AccountConnector => {
@@ -456,7 +461,7 @@ export class ControllerSettingsSource implements SettingsDataSource, vscode.Disp
   private async updateAgent(field: string, value: unknown): Promise<void> {
     switch (field) {
       case "defaultMode":
-        await this.controller.setChatMode(value as "chat" | "plan" | "agent");
+        await this.controller.setChatMode(value as "auto" | "chat" | "plan" | "agent");
         return;
       case "permission":
         await this.controller.setPermission(value as "ask" | "auto" | "full");

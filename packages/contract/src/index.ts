@@ -436,7 +436,12 @@ export type ConnectionState =
  * Chat and Plan run read-only whatever the permission level: the sandbox the engine enforces blocks writes,
  * however the model is prompted.
  */
-export type ChatMode = "chat" | "plan" | "agent";
+export type ChatMode = "auto" | "chat" | "plan" | "agent";
+
+/** Auto and Agent may edit files and run commands; Chat and Plan are read-only. */
+export function modeWrites(mode: ChatMode): boolean {
+  return mode === "auto" || mode === "agent";
+}
 
 /**
  * How much an Agent turn may do without asking. It expands to an approval policy plus a sandbox the engine
@@ -746,7 +751,7 @@ export type WebviewMessage =
   | { type: "approval"; answer: ApprovalAnswer }
   | { type: "openDiff"; entryId: string; path: string }
   | { type: "reviewTurn"; turnId: string }
-  | { type: "restoreCheckpoint"; turnId: string }
+  | { type: "restoreCheckpoint"; turnId: string; /** Already confirmed in the panel's own card. */ confirmed?: boolean }
   | { type: "revertHunks"; entryId: string; path: string; hunks: number[] }
   | { type: "undoFile"; entryId: string; path: string }
   | { type: "openFile"; path: string; line?: number }

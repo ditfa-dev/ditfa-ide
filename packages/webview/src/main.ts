@@ -26,7 +26,7 @@ import type {
   VoiceView,
   WebviewMessage,
 } from "@ditfa-ide/contract";
-import { motionProblem } from "@ditfa-ide/contract";
+import { modeWrites, motionProblem } from "@ditfa-ide/contract";
 import { MAX_ROUNDTABLE_PARTICIPANTS } from "@ditfa-ide/contract/settings";
 import { brandForModel, brandSvg, modelBadge, providerBadge } from "./brands";
 import {
@@ -97,6 +97,7 @@ type Popover =
     };
 
 const CHAT_MODES: { id: ChatMode; label: string; detail: string; icon: string }[] = [
+  { id: "auto", label: "Auto", detail: "Decides for each message: answers, or plans the work, does it and checks it.", icon: icons.sparkles },
   { id: "chat", label: "Chat", detail: "Answers and explains. Read-only.", icon: icons.chat },
   { id: "plan", label: "Plan", detail: "Explores and writes a plan you can save or carry out. Read-only.", icon: icons.plan },
   { id: "agent", label: "Agent", detail: "Does the work: edits files and runs commands.", icon: icons.agent },
@@ -134,7 +135,7 @@ const state: SessionState = {
     providerLabel: null,
     model: null,
     reasoningEffort: null,
-    chatMode: "agent",
+    chatMode: "auto",
     permission: "auto",
     accountLabel: null,
     planLabel: null,
@@ -248,6 +249,14 @@ root.innerHTML = `
     <div class="approvals" id="approvals"></div>
     <div class="sr-only" id="announcer" role="status" aria-live="polite" aria-atomic="true"></div>
   </main>
+  <div class="panel-drop" id="panel-drop" aria-hidden="true">
+    <div class="panel-drop-card">
+      <span class="panel-drop-icon">${icons.upload}</span>
+      <strong>Drop to attach</strong>
+      <span>Images go to the model as pictures; other files are attached by path.</span>
+      <small>From the Explorer or an editor tab, hold Shift while you drop.</small>
+    </div>
+  </div>
   <button class="jump" id="jump" type="button" hidden>${icons.chevron}<span>Latest</span></button>
   <footer class="footer" id="footer">
     <div class="popover" id="popover" hidden></div>
@@ -852,12 +861,25 @@ function renderContext(): RenderContext {
     turnActive: state.turnActive,
     editing,
     turnCard,
+    rewindAsk,
+    infoOpen,
     readAloud: {
       available: state.header.voice.conversation,
       entryId: reading?.entryId ?? null,
       status: reading?.status ?? null,
     },
   };
+}
+
+/** The Done card asking to go back (its turn id), and the answers whose time details are open. */
+let rewindAsk: string | null = null;
+const infoOpen = new Set<string>();
+
+/** Re-renders the turn card of `turnId` (and the previously asking one). */
+function rerenderTurnCards(...turnIds: (string | null)[]): void {
+  for (const entry of entriesById.values()) {
+    if (entry.kind === "turnStats" && entry.turnId && turnIds.includes(entry.turnId)) rerenderEntry(entry.id);
+  }
 }
 
 /** Read aloud: the answer being read, how many of its pieces are queued to play, and whether all were sent. */
@@ -1492,10 +1514,10 @@ function renderToolbar(): void {
   hint.hidden = !(state.turnActive && typed);
   hint.innerHTML = `<kbd>Enter</kbd> queues it for after this turn · <kbd>${isMac() ? "⌘" : "Ctrl"}</kbd>+<kbd>Enter</kbd> adds it to the turn now`;
 
-  const mode = CHAT_MODES.find((item) => item.id === header.chatMode) ?? CHAT_MODES[2];
+  const mode = CHAT_MODES.find((item) => item.id === header.chatMode) ?? CHAT_MODES[0];
   const permission = PERMISSIONS.find((item) => item.id === header.permission) ?? PERMISSIONS[1];
   const modeButton = document.getElementById("mode-button") as HTMLButtonElement;
-  const agent = header.chatMode === "agent";
+  const agent = modeWrites(header.chatMode);
   modeButton.innerHTML = `${mode?.icon ?? ""}<span>${mode?.label ?? ""}</span>${agent && permission ? `<span class="mode-permission">${escapeHtml(permission.label)}</span>` : ""}${icons.chevron}`;
   modeButton.title = agent && permission ? `${mode?.detail ?? ""} ${permission.detail}` : (mode?.detail ?? "");
   modeButton.classList.toggle("danger", agent && header.permission === "full");
@@ -1607,7 +1629,7 @@ const OPAQUE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 
 function modeMenuRows(): ModeRow[] {
   const rows: ModeRow[] = CHAT_MODES.map((mode) => ({ kind: "mode", id: mode.id }));
-  if (state.header.chatMode === "agent" && state.header.workspaceOpen) {
+  if (modeWrites(state.header.chatMode) && state.header.workspaceOpen) {
     rows.push(...PERMISSIONS.map((level): ModeRow => ({ kind: "permission", id: level.id })));
   }
   return rows;
@@ -1931,7 +1953,6 @@ function wireEvents(): void {
   composer.addEventListener("keydown", onComposerKey);
   composer.addEventListener("paste", onPaste);
 
-  const box = document.getElementById("composer-box") as HTMLElement;
   const ring = document.getElementById("ring") as HTMLElement;
   const card = document.getElementById("context-card") as HTMLElement;
   ring.addEventListener("mouseenter", () => showContextCard("hover"));
@@ -1941,20 +1962,29 @@ function wireEvents(): void {
   card.addEventListener("mouseenter", () => clearTimeout(contextCardTimer));
   card.addEventListener("mouseleave", hideContextHoverSoon);
 
-  box.addEventListener("dragover", (event) => {
+  // The whole panel takes drops, not just the composer: anywhere it is dropped, it lands in the message.
+  document.addEventListener("dragover", (event) => {
+    if (!carriesFiles(event)) return;
     event.preventDefault();
     if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
   });
-  box.addEventListener("dragenter", (event) => {
+  document.addEventListener("dragenter", (event) => {
+    if (!carriesFiles(event)) return;
     event.preventDefault();
     dragDepth += 1;
     setDropping(true);
   });
-  box.addEventListener("dragleave", () => {
+  document.addEventListener("dragleave", (event) => {
+    if (!carriesFiles(event)) return;
     dragDepth = Math.max(0, dragDepth - 1);
-    if (dragDepth === 0) setDropping(false);
+    // Leaving the window (no element under the pointer) ends it whatever the count says.
+    if (dragDepth === 0 || !event.relatedTarget) setDropping(false);
   });
-  box.addEventListener("drop", onDrop);
+  document.addEventListener("drop", (event) => {
+    if (!carriesFiles(event)) return;
+    onDrop(event);
+  });
+  document.addEventListener("dragend", () => setDropping(false));
 
   // Menus and the Latest button sit above the footer, so they follow its height as the composer grows.
   const footer = document.getElementById("footer") as HTMLElement;
@@ -2220,6 +2250,13 @@ let dragDepth = 0;
 function setDropping(on: boolean): void {
   if (!on) dragDepth = 0;
   document.getElementById("composer-box")?.classList.toggle("dropping", on);
+  document.getElementById("panel-drop")?.classList.toggle("on", on);
+}
+
+/** A drag of files, images or editor resources; text dragged inside the panel is left to the browser. */
+function carriesFiles(event: DragEvent): boolean {
+  const types = [...(event.dataTransfer?.types ?? [])];
+  return types.includes("Files") || types.includes("text/uri-list") || types.includes("application/vnd.code.uri-list");
 }
 
 function flashComposerHint(text: string): void {
@@ -2496,8 +2533,8 @@ function onDataClick(target: HTMLElement, hit: (selector: string) => HTMLElement
     }
   } else if (chatMode) {
     vscode.postMessage({ type: "setChatMode", mode: chatMode });
-    if (chatMode === "agent") {
-      // Stay open: the permission levels appear under Agent.
+    if (modeWrites(chatMode)) {
+      // Stay open: the permission levels appear under Auto and Agent.
       state.header.chatMode = chatMode;
       popover = { kind: "modes", index: CHAT_MODES.length + PERMISSIONS.findIndex((level) => level.id === state.header.permission) };
       renderPopover();
@@ -2555,6 +2592,26 @@ function onDataClick(target: HTMLElement, hit: (selector: string) => HTMLElement
       entryId: diffRow.dataset.diffEntry ?? "",
       path: diffRow.dataset.diffPath ?? "",
     });
+  } else if (hit("[data-rewind-ask]")) {
+    const turnId = hit("[data-rewind-ask]")?.dataset.rewindAsk ?? null;
+    const previous = rewindAsk;
+    rewindAsk = rewindAsk === turnId ? null : turnId;
+    rerenderTurnCards(previous, turnId);
+    if (rewindAsk) document.querySelector<HTMLElement>("[data-rewind-cancel]")?.focus({ preventScroll: true });
+  } else if (hit("[data-rewind-cancel]")) {
+    const previous = rewindAsk;
+    rewindAsk = null;
+    rerenderTurnCards(previous);
+  } else if (hit("[data-rewind-confirm]")) {
+    const turnId = hit("[data-rewind-confirm]")?.dataset.rewindConfirm ?? "";
+    rewindAsk = null;
+    rerenderTurnCards(turnId);
+    if (turnId) vscode.postMessage({ type: "restoreCheckpoint", turnId, confirmed: true });
+  } else if (hit("[data-info-entry]")) {
+    const id = hit("[data-info-entry]")?.dataset.infoEntry ?? "";
+    if (infoOpen.has(id)) infoOpen.delete(id);
+    else infoOpen.add(id);
+    rerenderEntry(id);
   } else if (restore) {
     vscode.postMessage({ type: "restoreCheckpoint", turnId: restore });
   } else if (review) {
@@ -3388,7 +3445,7 @@ function renderTableSheet(host: HTMLElement, pop: Extract<Popover, { kind: "roun
           ? `[data-rt-mode="${active.dataset.rtMode}"]`
           : null
     : null;
-  const selection = active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement ? [active.selectionStart, active.selectionEnd] : null;
+  const selection = takesSelection(active) ? [active.selectionStart, active.selectionEnd] : null;
   const scrolled = host.querySelector("#rt-options")?.scrollTop ?? 0;
   host.innerHTML = roundTableSheet(pop);
   const motion = host.querySelector<HTMLTextAreaElement>("#rt-motion");
@@ -3397,9 +3454,15 @@ function renderTableSheet(host: HTMLElement, pop: Extract<Popover, { kind: "roun
   if (options) options.scrollTop = scrolled;
   const next = focus ? host.querySelector<HTMLElement>(focus) : null;
   next?.focus({ preventScroll: true });
-  if (selection && (next instanceof HTMLTextAreaElement || next instanceof HTMLInputElement)) {
+  if (selection && takesSelection(next)) {
     next.setSelectionRange(selection[0] ?? null, selection[1] ?? null);
   }
+}
+
+/** Text fields only: a checkbox or radio throws on `setSelectionRange` (the round table's model picks are checkboxes). */
+function takesSelection(el: Element | null): el is HTMLTextAreaElement | HTMLInputElement {
+  if (el instanceof HTMLTextAreaElement) return true;
+  return el instanceof HTMLInputElement && ["text", "search", "url", "tel", "password", ""].includes(el.type);
 }
 
 function startTable(pop: Extract<Popover, { kind: "roundtable" }>): void {

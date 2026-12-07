@@ -4,7 +4,7 @@ import * as vscode from "vscode";
 
 import { contextWindowTokens, DITFA_MODELS_URL, fetchEditorModels, lowestPlan, type EditorModel, ditfaSpeech, openAiSpeech, planLabel, usageLeft, type LlmRequest, type LlmResult, type SpeechBackend, type VoiceConfig } from "@ditfa-ide/cloud";
 import { AccountManager } from "@ditfa-ide/vscode/account/accountManager";
-import { DitfaAccount, DITFA_ENGINE_ENV, DITFA_TOOLS_ENV } from "@ditfa-ide/vscode/account/ditfaAccount";
+import { DitfaAccount, DITFA_ENGINE_ENV, DITFA_TOOLS_ENV, DITFA_TOOLS_SERVER } from "@ditfa-ide/vscode/account/ditfaAccount";
 import { RoundTableService } from "@ditfa-ide/vscode/roundtable/roundTableService";
 import { ApiKeys } from "@ditfa-ide/vscode/account/apiKeys";
 import { DitfaStatusBar } from "@ditfa-ide/vscode/account/statusBar";
@@ -33,6 +33,7 @@ import {
 } from "@ditfa-ide/vscode/providers/providerRegistry";
 import { MessageQueue } from "@ditfa-ide/core/session/messageQueue";
 import { IMPLEMENT_PLAN_PROMPT, modeNote, planFileName } from "@ditfa-ide/core/session/modes";
+import { connectedAppsKey, connectedAppsNote, type ConnectedApp } from "@ditfa-ide/core/session/connectors";
 import { buildUserInput, type ActiveFileContext } from "@ditfa-ide/core/session/promptContext";
 import { ThreadSession, type TurnOptions } from "@ditfa-ide/vscode/session/threadSession";
 import { TranscriptStore } from "@ditfa-ide/core/session/transcriptStore";
@@ -135,6 +136,12 @@ export class DitfaController implements vscode.Disposable {
   private budgetTripped = false;
   /** Set when a key for the selected provider is stored or the provider needs none. */
   private providerReady = false;
+  /** The account's connected apps, read at most every 30 s; null until read, or when it cannot be. */
+  private connectedApps: { apps: ConnectedApp[]; at: number } | null = null;
+  /** The connected set the engine's tool lists were built from, and the threads known to have it. */
+  private toolsKey: string | null = null;
+  private toolsFresh = new Set<string>();
+  private toolsClient: AppServerClient | undefined;
   /** An OpenAI key is in the keychain: dictation and voice mode can run on it without a Ditfa plan. */
   private openAiKeyStored = false;
   /** Offline dictation with whisper.cpp: free, private, no account. */
@@ -224,6 +231,7 @@ export class DitfaController implements vscode.Disposable {
       implement: (prompt) => this.send(prompt, [], null, false, "queue", "agent"),
     });
     this.store = new TranscriptStore(join(context.globalStorageUri.fsPath, "transcripts"), logger);
+    this.introduceAutoMode();
     this.diffs = new DiffService(logger);
     this.hunkReview = new HunkReview(
       () => this.session,
@@ -424,6 +432,7 @@ export class DitfaController implements vscode.Disposable {
     this.queue.clear();
     this.publishQueue();
     await session.resume(threadId, this.effectiveSettings(), resolveWorkspaceRoot(), this.threadConfig());
+    this.markToolsFresh(threadId);
     await this.rememberThread(threadId);
     this.stateEmitter.fire();
   }
@@ -466,7 +475,13 @@ export class DitfaController implements vscode.Disposable {
     const mode = modeOverride ?? settings.chatMode;
     const active = includeActiveFile && settings.attachActiveFile ? this.activeFileContext() : null;
     const note = modeNote(mode);
-    const input = buildUserInput(text, attachments, active, skill, [...session.takeNotes(), ...(note ? [note] : [])]);
+    const apps = await this.syncConnectedApps(session.threadId);
+    const appsNote = apps.length ? connectedAppsNote(DITFA_TOOLS_SERVER, apps) : null;
+    const input = buildUserInput(text, attachments, active, skill, [
+      ...session.takeNotes(),
+      ...(note ? [note] : []),
+      ...(appsNote ? [appsNote] : []),
+    ]);
     const labels = attachments.map((item) => item.label);
 
     const route = delivery === "auto" ? settings.queueBehavior : delivery;
@@ -487,6 +502,7 @@ export class DitfaController implements vscode.Disposable {
     try {
       if (!session.threadId) {
         await session.start(this.effectiveSettings(mode), resolveWorkspaceRoot(), this.threadConfig());
+        this.markToolsFresh(session.threadId);
         await this.rememberThread(session.threadId);
       }
       this.budgetTripped = false;
@@ -927,15 +943,15 @@ export class DitfaController implements vscode.Disposable {
    * drops those turns from the conversation, and puts the message back in the
    * composer so it can be edited and sent again.
    */
-  async restoreCheckpoint(turnId: string): Promise<void> {
-    await this.rewindTo(turnId, "restore");
+  async restoreCheckpoint(turnId: string, confirmed = false): Promise<void> {
+    await this.rewindTo(turnId, "restore", confirmed);
   }
 
   /**
    * Reverts the files changed from `turnId` on and drops those turns. Asks first whenever files would change;
    * Edit and Retry on a turn that changed nothing go straight through. Returns whether it rewound.
    */
-  private async rewindTo(turnId: string, purpose: RewindPurpose): Promise<boolean> {
+  private async rewindTo(turnId: string, purpose: RewindPurpose, confirmed = false): Promise<boolean> {
     const session = this.session;
     const cwd = this.threadCwd();
     if (!session || !cwd) {
@@ -962,7 +978,8 @@ export class DitfaController implements vscode.Disposable {
     ];
     const later = session.isLatestTurn(turnId) ? "" : " Later messages are removed too.";
 
-    if (purpose === "restore" || steps.length > 0 || skipped.length > 0) {
+    // Confirmed in the panel's card: the dialog only comes back to name files that will be left alone.
+    if (confirmed ? skipped.length > 0 : purpose === "restore" || steps.length > 0 || skipped.length > 0) {
       const fileLine =
         steps.length === 0
           ? "No files need reverting."
@@ -1855,6 +1872,80 @@ export class DitfaController implements vscode.Disposable {
       sandboxPolicy: sandboxPolicyFor(settings.sandboxMode, workspaceRoots(), settings.allowNetwork),
       mode,
     };
+  }
+
+  /**
+   * 1.3 adds Auto and makes it the default. Agent was the default before, and the chat remembers the last mode, so
+   * nearly everyone has "agent" stored without ever having picked it: move them to Auto once. A later choice stays.
+   */
+  private introduceAutoMode(): void {
+    const key = "ditfa.autoModeIntroduced";
+    if (this.context.globalState.get<boolean>(key)) return;
+    void this.context.globalState.update(key, true);
+    const stored = vscode.workspace.getConfiguration("ditfa").inspect<string>("chatMode");
+    if (stored?.globalValue === "agent") void updateSetting("chatMode", "auto");
+  }
+
+  /** The account's connected apps, cached for 30 s; the last known list when the web cannot be reached. */
+  async accountApps(force = false): Promise<ConnectedApp[]> {
+    if (!this.ditfa.signedIn || !this.ditfa.toolsConfig()) return [];
+    const cached = this.connectedApps;
+    if (cached && !force && Date.now() - cached.at < 30_000) return cached.apps;
+    try {
+      const list = await this.ditfa.cloud.connectors(AbortSignal.timeout(4_000));
+      this.noteConnectedApps(
+        list.connectors.flatMap((item) =>
+          item.installed && item.status !== "needs_reconnect" && item.slug ? [{ name: item.name, slug: item.slug }] : [],
+        ),
+      );
+    } catch (error) {
+      this.logger.debug(`connected apps unavailable: ${error instanceof Error ? error.message : error}`);
+    }
+    return this.connectedApps?.apps ?? [];
+  }
+
+  /** Plugins → Connectors read the list too: the next message uses it rather than asking again. */
+  noteConnectedApps(apps: ConnectedApp[]): void {
+    this.connectedApps = { apps, at: Date.now() };
+  }
+
+  /**
+   * The engine lists the `ditfa` server's tools when a thread first needs them and keeps that list. An app
+   * connected on the web afterwards stays invisible to the agent until the tools are listed again, so a change in
+   * the connected set (or a thread whose list predates what we know) reloads MCP before the message goes out.
+   */
+  private async syncConnectedApps(threadId: string | null): Promise<ConnectedApp[]> {
+    const apps = await this.accountApps();
+    const client = this.client;
+    if (!client || !this.connectedApps) return apps;
+    if (client !== this.toolsClient) {
+      this.toolsClient = client;
+      this.toolsFresh.clear();
+      this.toolsKey = null;
+    }
+    const key = connectedAppsKey(apps);
+    if (key !== this.toolsKey) {
+      if (this.toolsKey !== null) this.toolsFresh.clear();
+      this.toolsKey = key;
+    }
+    // A thread that has not started builds its tool list on its first step, from the set the server has now.
+    if (!threadId || this.toolsFresh.has(threadId)) {
+      if (threadId) this.toolsFresh.add(threadId);
+      return apps;
+    }
+    try {
+      await client.request("config/mcpServer/reload", undefined);
+      this.logger.info(`reloaded tools for the connected apps: ${key || "none"}`);
+    } catch (error) {
+      this.logger.warn(`could not reload tools: ${error instanceof Error ? error.message : error}`);
+    }
+    this.toolsFresh.add(threadId);
+    return apps;
+  }
+
+  /** A thread just started or resumed lists its tools fresh: no reload is needed for it. */
+  private markToolsFresh(threadId: string | null): void {
+    if (threadId && this.client === this.toolsClient && this.connectedApps) this.toolsFresh.add(threadId);
   }
 
   /** Per-thread engine config: Ditfa's own tools join every thread of a signed-in editor. */
