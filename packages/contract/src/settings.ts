@@ -388,6 +388,8 @@ export type SettingsAction =
    */
   | { type: "setProviderKey"; providerId: string; key: string }
   | { type: "clearProviderKey"; providerId: string }
+  /** Asks the provider for its model list with the saved key, and says what came back. */
+  | { type: "testProviderKey"; providerId: string }
   /** Adds a custom provider, or with `providerId` edits that one (its id stays). The key goes to the keychain. */
   | { type: "saveCustomProvider"; provider: CustomProviderInput; providerId?: string }
   | { type: "removeCustomProvider"; providerId: string }
@@ -440,6 +442,7 @@ export function actionKey(action: SettingsAction): string {
   switch (action.type) {
     case "setProviderKey":
     case "clearProviderKey":
+    case "testProviderKey":
     case "removeCustomProvider":
       return `${action.type}:${action.providerId}`;
     case "saveCustomProvider":

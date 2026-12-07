@@ -460,6 +460,14 @@
           "description": "Let sandboxed commands reach the network, for example to install packages.",
           "scope": "resource"
         },
+        "ditfa.maxParallelConversations": {
+          "type": "number",
+          "default": 3,
+          "minimum": 1,
+          "maximum": 10,
+          "markdownDescription": "How many conversations may run at the same time. A message sent past the limit waits in the queue until one of them finishes.",
+          "scope": "application"
+        },
         "ditfa.maxTokensPerTurn": {
           "type": "number",
           "default": 0,

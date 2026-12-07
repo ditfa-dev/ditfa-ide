@@ -33,6 +33,11 @@ const MAX_DICTATION_BYTES = 16_000 * 2 * 300;
 const MAX_PHRASE_BYTES = 16_000 * 2 * 25;
 /** Shorter than this is a click or a breath, not a word. */
 const MIN_PHRASE_BYTES = 16_000 * 2 * 0.35;
+/** How often the phrase being spoken is previewed: often on this computer, less often online, where it costs. */
+const INTERIM_FRAMES_LOCAL = 12;
+const INTERIM_FRAMES_ONLINE = 20;
+/** Too short to guess at. */
+const MIN_INTERIM_BYTES = 16_000 * 2 * 0.8;
 /** Answers longer than this (or with code) are summarized for speaking rather than read out. */
 const SPEAK_AS_IS = 500;
 
@@ -56,6 +61,10 @@ export class VoiceService implements vscode.Disposable {
   private utteranceBytes = 0;
   private dictation: Uint8Array[] = [];
   private dictationBytes = 0;
+  /** Bumped on every finished phrase, so a preview of the one before never lands on the next. */
+  private phraseGeneration = 0;
+  private interimInFlight = false;
+  private framesSinceInterim = 0;
   private reply: AbortController | null = null;
   private history: LlmMessage[] = [];
   private speakCounter = 0;
@@ -263,13 +272,37 @@ export class VoiceService implements vscode.Disposable {
       this.utterance.push(frame);
       this.utteranceBytes += frame.length;
       if (event === "end" || this.utteranceBytes >= MAX_PHRASE_BYTES) this.flushPhrase();
+      else this.previewPhrase();
     } else {
       this.preroll.push(frame);
       if (this.preroll.length > PREROLL_FRAMES) this.preroll.shift();
     }
   }
 
+  /** While the user talks, a first guess at the phrase so far, shown in the dictation bar (never typed in). */
+  private previewPhrase(): void {
+    const speech = this.speech;
+    this.framesSinceInterim += 1;
+    const every = speech?.label === "On this computer" ? INTERIM_FRAMES_LOCAL : INTERIM_FRAMES_ONLINE;
+    if (!speech || this.interimInFlight || this.framesSinceInterim < every || this.utteranceBytes < MIN_INTERIM_BYTES) return;
+    this.framesSinceInterim = 0;
+    this.interimInFlight = true;
+    const generation = this.phraseGeneration;
+    const audio = concat(this.utterance);
+    void speech
+      .transcribe(encodeWav(audio), { language: this.language() })
+      .then((text) => {
+        if (generation === this.phraseGeneration && this.view.active && this.view.mode === "dictation") this.set({ interim: text.trim() });
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        this.interimInFlight = false;
+      });
+  }
+
   private flushPhrase(): void {
+    this.phraseGeneration += 1;
+    this.framesSinceInterim = 0;
     const audio = concat(this.utterance);
     this.utterance = [];
     this.utteranceBytes = 0;
@@ -286,7 +319,7 @@ export class VoiceService implements vscode.Disposable {
       if (text) {
         this.typed += 1;
         this.deps.insert(text);
-        this.set({ transcript: text });
+        this.set({ transcript: text, interim: "" });
       }
     } catch (error) {
       this.fail(`Dictation failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -491,7 +524,7 @@ export class VoiceService implements vscode.Disposable {
 }
 
 function idle(): VoiceView {
-  return { active: false, mode: null, phase: "idle", level: 0, transcript: "", answer: "", error: null, source: null, muted: false, backend: null };
+  return { active: false, mode: null, phase: "idle", level: 0, transcript: "", interim: "", answer: "", error: null, source: null, muted: false, backend: null };
 }
 
 function concat(chunks: Uint8Array[]): Uint8Array {

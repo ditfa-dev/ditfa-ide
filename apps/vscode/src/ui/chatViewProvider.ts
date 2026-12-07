@@ -54,6 +54,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       controller.onDidChangeQueue(({ queue, paused }) => this.post({ type: "queue", queue, paused })),
       controller.onDidChangeThreads(() => this.post({ type: "threadStatus", statuses: controller.runStatuses() })),
       controller.onDidChime(() => this.post({ type: "chime" })),
+      // A restarted engine may bring other skills and commands: the "/" list follows.
+      controller.onDidConnect(() => {
+        if (this.viewReady) void controller.slashCommands().then((commands) => this.post({ type: "slashCommands", commands }));
+      }),
       controller.onDidOpenAdvisor(() => this.post({ type: "openAdvisor" })),
       controller.onDidPatchState((patch) => {
         if (patch.header) {
@@ -338,6 +342,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
       case "cancelSignIn":
         controller.ditfa.cancelSignIn();
+        break;
+
+      case "stopAll":
+        await controller.interruptAll();
         break;
 
       case "openProfile":

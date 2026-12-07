@@ -259,6 +259,12 @@ function parseAction(raw: unknown, snapshot: SettingsSnapshot | null): SettingsA
       const provider = findProvider(snapshot, raw.providerId);
       return provider?.kind === "custom" ? { type, providerId: provider.id } : `unknown custom provider ${describe(raw.providerId)}`;
     }
+    case "testProviderKey": {
+      const provider = findProvider(snapshot, raw.providerId);
+      return provider?.kind === "apiKey" || provider?.kind === "custom"
+        ? { type, providerId: provider.id }
+        : `unknown key provider ${describe(raw.providerId)}`;
+    }
     case "clearProviderKey": {
       const provider = findProvider(snapshot, raw.providerId);
       if (provider?.kind !== "apiKey" && provider?.kind !== "custom") {

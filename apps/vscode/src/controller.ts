@@ -173,6 +173,13 @@ export class DitfaController implements vscode.Disposable {
   private voiceConfig: VoiceConfig | null = null;
   private idleQueue = new MessageQueue<QueuedPayload>();
   private keysHeldNoticeShown = false;
+  /**
+   * Conversations recovering from a full window: "compacting" while the engine summarises, then the message that
+   * did not fit is sent again. Once per message, so a model that cannot fit even the summary does not loop.
+   */
+  private readonly overflowRecovery = new WeakMap<ThreadSession, "compacting" | "done">();
+  /** Queues of conversations cut off by an engine restart, kept until each is opened again. */
+  private readonly heldQueues = new Map<string, MessageQueue<QueuedPayload>>();
   /** Each conversation's own queue: a message queued in one is sent there, even if the user went elsewhere. */
   private readonly queues = new Map<ThreadSession, MessageQueue<QueuedPayload>>();
   /** Conversations still running that the user left, by thread id. */
@@ -217,6 +224,7 @@ export class DitfaController implements vscode.Disposable {
   private readonly editorEmitter = new vscode.EventEmitter<ActiveEditorInfo | null>();
   private readonly queueEmitter = new vscode.EventEmitter<{ queue: QueuedMessage[]; paused: boolean }>();
   private readonly chimeEmitter = new vscode.EventEmitter<void>();
+  private readonly connectedEmitter = new vscode.EventEmitter<void>();
   private readonly openAdvisorEmitter = new vscode.EventEmitter<void>();
   /** An advisor picked before the conversation's first message, for the thread that message starts. */
   private pendingAdvisor: AdvisorChoice | null = null;
@@ -234,6 +242,8 @@ export class DitfaController implements vscode.Disposable {
   readonly onDidChangeQueue = this.queueEmitter.event;
   /** A turn finished while the panel was on screen: play the short sound, if it is enabled. */
   readonly onDidChime = this.chimeEmitter.event;
+  /** The engine is up, after the first start or a restart: its commands and skills may have changed. */
+  readonly onDidConnect = this.connectedEmitter.event;
   /** /advisor was run: the panel opens its picker. */
   readonly onDidOpenAdvisor = this.openAdvisorEmitter.event;
 
@@ -509,6 +519,7 @@ export class DitfaController implements vscode.Disposable {
       this.background.delete(threadId);
       this.dropSession(running);
     }
+    this.heldQueues.delete(threadId);
     this.setRunStatus(threadId, null);
     await this.client?.request("thread/delete", { threadId });
     await this.store.remove(threadId);
@@ -568,6 +579,16 @@ export class DitfaController implements vscode.Disposable {
       this.publishQueue();
       return;
     }
+    // Past the limit of conversations at work, the message waits for one of them to finish.
+    if (!session.turnActive && this.runningCount() >= settings.maxParallelConversations) {
+      this.queue.enqueue(text, labels, { input, attachments: labels, mode });
+      this.publishQueue();
+      session.notice(
+        `Waiting: ${this.runningCount()} conversations are already running (ditfa.maxParallelConversations). This message starts when one finishes.`,
+        "info",
+      );
+      return;
+    }
     await this.dispatch(text, labels, input, mode);
   }
 
@@ -614,6 +635,7 @@ export class DitfaController implements vscode.Disposable {
         }
       }
       this.budgetTripped.delete(session);
+      this.overflowRecovery.delete(session);
       await session.send({ text, attachments: labels }, input, this.turnOptions(mode));
     } catch (error) {
       this.logger.error("failed to start turn", error);
@@ -1594,6 +1616,7 @@ export class DitfaController implements vscode.Disposable {
       failure = error instanceof Error ? error.message : String(error);
     }
     const models = [...listed, ...typed.filter((model) => !listed.some((other) => other.id === model.id))];
+    this.rememberCapabilities(listed);
     if (models.length > 0) return { models, error: null };
     return { models, error: failure ? `${failure} It may not list its models.` : `${record.name} did not list any models.` };
   }
@@ -1694,6 +1717,8 @@ export class DitfaController implements vscode.Disposable {
     }
     await this.refreshProviderReady();
     this.pushHeader();
+    // The new provider's model sizes, known before its first message.
+    void this.modelCatalog(id).catch(() => undefined);
   }
 
   async setChatMode(mode: ChatMode): Promise<void> {
@@ -1783,6 +1808,7 @@ export class DitfaController implements vscode.Disposable {
     this.editorEmitter.dispose();
     this.queueEmitter.dispose();
     this.chimeEmitter.dispose();
+    this.connectedEmitter.dispose();
     this.openAdvisorEmitter.dispose();
     this.threadsEmitter.dispose();
     this.advisor.cancelAll();
@@ -1934,6 +1960,7 @@ export class DitfaController implements vscode.Disposable {
   }
 
   private onTurnActive(session: ThreadSession, active: boolean): void {
+    if (!active && this.recoverFromOverflow(session)) return;
     const threadId = session.threadId;
     const shown = this.session === session;
     if (active) {
@@ -1960,6 +1987,37 @@ export class DitfaController implements vscode.Disposable {
     }
   }
 
+  /**
+   * A turn that failed because the window was full: compact, then send the same message again, without the user
+   * having to. Returns true while the recovery is under way, so the turn does not count as finished yet.
+   */
+  private recoverFromOverflow(session: ThreadSession): boolean {
+    const stage = this.overflowRecovery.get(session);
+    if (stage === "compacting") {
+      this.overflowRecovery.set(session, "done");
+      if (session.lastTurnStatus === "completed" && session.hasLastMessage) {
+        session.notice("Sending your message again with the shorter context.", "info");
+        void session.resend(this.turnOptions()).catch((error: unknown) => {
+          this.logger.error("resend after compaction failed", error);
+          this.onTurnActive(session, false);
+        });
+        return true;
+      }
+      return false;
+    }
+    if (stage === undefined && session.lastTurnStatus === "failed" && session.lastTurnOverflowed && session.threadId) {
+      this.overflowRecovery.set(session, "compacting");
+      session.notice("The conversation filled the model's context window, so it is being compacted and your message sent again.", "info");
+      void session.compact().catch((error: unknown) => {
+        this.logger.error("automatic compaction failed", error);
+        this.overflowRecovery.set(session, "done");
+        this.onTurnActive(session, false);
+      });
+      return true;
+    }
+    return false;
+  }
+
   /** A conversation running out of sight finished: say so, send what was queued for it, or let it go. */
   private async afterBackgroundTurn(session: ThreadSession): Promise<void> {
     const status = session.lastTurnStatus ?? "completed";
@@ -1979,6 +2037,30 @@ export class DitfaController implements vscode.Disposable {
     }
     // New keys waited for this run to end.
     if (!this.session?.turnActive) await this.applyStaleKeys();
+    // A message held back by the limit on conversations at once can go now.
+    const shown = this.session;
+    if (
+      shown &&
+      !shown.turnActive &&
+      this.queue.size > 0 &&
+      !this.queue.isPaused &&
+      this.runningCount() < readSettings().maxParallelConversations
+    ) {
+      await this.sendNextQueued();
+    }
+  }
+
+  /** How many conversations are working right now, the open one included. */
+  private runningCount(): number {
+    let count = this.session?.turnActive ? 1 : 0;
+    for (const session of this.background.values()) if (session.turnActive) count += 1;
+    return count;
+  }
+
+  /** Stops every conversation at work, the open one and those out of sight. */
+  async interruptAll(): Promise<void> {
+    const sessions = [...this.background.values(), ...(this.session ? [this.session] : [])].filter((session) => session.turnActive);
+    await Promise.all(sessions.map((session) => this.interruptSession(session)));
   }
 
   /** Whether a conversation out of sight is still working; restarting the engine would cut it off. */
@@ -2033,7 +2115,9 @@ export class DitfaController implements vscode.Disposable {
       return fresh;
     }
     // The idle session is reused: what was held for the conversation being left must not follow into the next one.
+    // (A fresh queue is made on first use; one a restart kept for the next conversation is taken up then.)
     this.queues.get(current)?.clear();
+    this.queues.delete(current);
     return current;
   }
 
@@ -2042,7 +2126,11 @@ export class DitfaController implements vscode.Disposable {
     if (!queue) {
       // The open conversation takes over what was held while there was no session (before the engine was up, or
       // across a restart).
-      if (session === this.session && this.idleQueue.size > 0) {
+      const kept = session.threadId ? this.heldQueues.get(session.threadId) : undefined;
+      if (kept) {
+        queue = kept;
+        this.heldQueues.delete(session.threadId!);
+      } else if (session === this.session && this.idleQueue.size > 0) {
         queue = this.idleQueue;
         this.idleQueue = new MessageQueue<QueuedPayload>();
       } else {
@@ -2098,6 +2186,7 @@ export class DitfaController implements vscode.Disposable {
     await this.refreshProviderReady();
     // The model's size, known before the first message, sets the new conversation's window.
     void this.modelCatalog().catch(() => undefined);
+    this.connectedEmitter.fire();
   }
 
   /** Brings back the conversation that was open, so a reload loses nothing. */
@@ -2202,6 +2291,18 @@ export class DitfaController implements vscode.Disposable {
 
   private teardownConnection(): void {
     clearTimeout(this.stopTimer);
+    // Messages waiting in any conversation survive the restart: the open one's are sent as before, a background
+    // one's wait, paused, until that conversation is opened again. Taken before the sessions are dropped.
+    const shownThread = this.session?.threadId;
+    const held = this.session ? this.queues.get(this.session) : undefined;
+    if (held && held.size > 0) this.idleQueue = held;
+    for (const [threadId, session] of this.background) {
+      const queue = this.queues.get(session);
+      if (queue && queue.size > 0) {
+        queue.pause();
+        this.heldQueues.set(threadId, queue);
+      }
+    }
     this.approvals?.cancelAll();
     this.client?.dispose();
     this.client = undefined;
@@ -2209,10 +2310,6 @@ export class DitfaController implements vscode.Disposable {
       subscription.dispose();
     }
     this.serviceSubscriptions = [];
-    const shownThread = this.session?.threadId;
-    // Messages waiting in the open conversation survive the restart.
-    const held = this.session ? this.queues.get(this.session) : undefined;
-    if (held && held.size > 0) this.idleQueue = held;
     this.session = undefined;
     // A conversation still working out of sight when the engine went away was cut off: it shows red, not a silent
     // stop. The open one says so in its own transcript.

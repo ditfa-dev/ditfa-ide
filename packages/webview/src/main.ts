@@ -2046,7 +2046,11 @@ function renderHistory(): void {
   }
   const running = threads.filter((thread) => thread.status === "running" || thread.status === "waiting").length;
   const summary = host.querySelector(".history-summary");
-  if (summary) summary.textContent = running ? `${running} running` : "";
+  if (summary) {
+    summary.innerHTML = running
+      ? `<span>${running} running</span><button class="history-stop" type="button" data-stop-all title="Stop every running conversation">${icons.stop}<span>Stop all</span></button>`
+      : "";
+  }
   let group = "";
   list.innerHTML = threads
     .map((thread) => {
@@ -2350,7 +2354,8 @@ function onComposerKey(event: KeyboardEvent): void {
   if (voice.mode === "dictation" && voice.active && (event.key === "Enter" || event.key === "Escape") && !event.shiftKey) {
     return;
   }
-  if (popover && (popover.kind === "files" || popover.kind === "slash")) {
+  // Shift+Enter is always a new line, even with a list open.
+  if (popover && (popover.kind === "files" || popover.kind === "slash") && popover.items.length > 0 && !event.shiftKey) {
     const count = popover.items.length;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
@@ -2629,6 +2634,8 @@ function onClick(event: MouseEvent): void {
     openHistory();
   } else if (hit("[data-close-history]")) {
     closeHistory();
+  } else if (hit("[data-stop-all]")) {
+    vscode.postMessage({ type: "stopAll" });
   } else if (hit("[data-history-new]")) {
     closeHistory();
     vscode.postMessage({ type: "newThread" });
@@ -3236,6 +3243,7 @@ function renderDictationBar(): void {
     </div>
     <button class="dict-btn done" type="button" data-voice-stop title="Done: keep the text (Enter)" aria-label="Done">${icons.check}</button>
     <button class="dict-btn send" type="button" data-dictation-send title="Send it" aria-label="Stop and send">${icons.send}</button>
+    ${voice.interim ? `<div class="dict-interim" dir="auto" aria-live="polite">${escapeHtml(voice.interim)}…</div>` : ""}
     <div class="dict-status" role="status" dir="auto">${voice.phase === "transcribing" ? sparkle("Writing", 11) : ""}<span>${escapeHtml(status)}${escapeHtml(voice.backend ? ` · ${voice.backend}` : "")}${escapeHtml(where)}</span></div>`;
   renderToolbar();
 }

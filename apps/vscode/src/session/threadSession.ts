@@ -95,6 +95,7 @@ export class ThreadSession implements vscode.Disposable {
   private turnStartMark: UsageMark | undefined;
   private turnModel: string | null = null;
   private retryEntryId: string | null = null;
+  private overflowed = false;
   /** The last fatal error, so `turn/completed` repeating it does not add a second card. */
   private lastErrorMessage: string | null = null;
   private lastUserMessage: { text: string; input: UserInput[] } | null = null;
@@ -414,6 +415,16 @@ export class ThreadSession implements vscode.Disposable {
     return this.lastStatus;
   }
 
+  /** Whether the latest turn failed because the conversation no longer fit the model's window. */
+  get lastTurnOverflowed(): boolean {
+    return this.overflowed;
+  }
+
+  /** Whether there is a message to send again. */
+  get hasLastMessage(): boolean {
+    return this.lastUserMessage !== null && this.lastUserMessage !== undefined;
+  }
+
   /** The latest answer in full, when the latest turn produced one. */
   lastAnswerText(): string | null {
     const entries = this.orderedEntries();
@@ -517,6 +528,7 @@ export class ThreadSession implements vscode.Disposable {
         this.turnStartMark = this.currentMark();
         this.turnModel = this.context?.model ?? null;
         this.lastErrorMessage = null;
+        this.overflowed = false;
         this.commandCounts.clear();
         this.plan = [];
         this.planExplanation = null;
@@ -922,6 +934,7 @@ export class ThreadSession implements vscode.Disposable {
   }
 
   private pushError(error: TurnError, turnId: string): void {
+    if (suggestAction(error) === "compact") this.overflowed = true;
     this.upsert({
       id: `error-${Date.now()}-${this.entryOrder.length}`,
       kind: "error",

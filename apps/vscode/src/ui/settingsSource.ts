@@ -251,7 +251,7 @@ export class ControllerSettingsSource implements SettingsDataSource, vscode.Disp
     }
   }
 
-  async action(action: SettingsSourceAction): Promise<void> {
+  async action(action: SettingsSourceAction): Promise<void | string> {
     switch (action.type) {
       case "signIn":
         return this.controller.signIn();
@@ -275,6 +275,14 @@ export class ControllerSettingsSource implements SettingsDataSource, vscode.Disp
         await this.controller.removeCustomProvider(action.providerId);
         this.emitter.fire();
         return;
+      case "testProviderKey": {
+        const catalog = await this.controller.modelCatalog(action.providerId);
+        const name = catalog.providerLabel ?? action.providerId;
+        if (catalog.error) throw new Error(catalog.error);
+        if (catalog.models.length === 0) throw new Error(`${name} answered but listed no models.`);
+        const count = catalog.models.length;
+        return `${name} works: ${count} model${count === 1 ? "" : "s"} available.`;
+      }
       case "clearProviderKey": {
         if (this.controller.customProviders.find(action.providerId)) {
           await this.controller.clearCustomProviderKey(action.providerId);

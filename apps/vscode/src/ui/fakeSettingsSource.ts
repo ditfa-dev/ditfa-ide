@@ -73,10 +73,11 @@ export class FakeSettingsSource implements SettingsDataSource, vscode.Disposable
     this.emitter.fire();
   }
 
-  async action(action: SettingsSourceAction): Promise<void> {
+  async action(action: SettingsSourceAction): Promise<void | string> {
     this.calls.push({ kind: "action", action });
     await this.pause();
     this.failIf(action.type);
+    if (action.type === "testProviderKey") return "The sample provider works: 3 models available.";
     this.state = applyAction(this.state, action, this.now);
     this.emitter.fire();
   }
@@ -147,6 +148,8 @@ function applyAction(state: SettingsSnapshot, action: SettingsSourceAction, now:
     }
     case "setProviderKey":
       return withProvider(state, action.providerId, SAVED_KEY);
+    case "testProviderKey":
+      return state;
     case "clearProviderKey":
       return withProvider(state, action.providerId, {
         hasKey: false,

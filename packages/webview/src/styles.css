@@ -1230,9 +1230,33 @@ button.large {
   display: none;
 }
 .history-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   padding: 6px 12px 0;
   font-size: 11px;
   color: var(--run-blue);
+}
+.history-stop {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--border, rgba(128, 128, 128, 0.3));
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg, inherit);
+  font: inherit;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+.history-stop:hover {
+  border-color: var(--run-red);
+  color: var(--run-red);
+}
+.history-stop .icon {
+  width: 10px;
+  height: 10px;
 }
 .history-group {
   padding: 10px 8px 4px;
@@ -4031,4 +4055,16 @@ button.primary.danger-fill {
     animation: none;
     transition: none;
   }
+}
+
+/* A first guess at the phrase being spoken; the typed text replaces it at the pause. */
+.dict-interim {
+  flex-basis: 100%;
+  padding: 2px 40px 0;
+  font-size: 12px;
+  font-style: italic;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

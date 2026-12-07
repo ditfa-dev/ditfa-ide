@@ -419,6 +419,7 @@ function actionFrom(element: HTMLElement): SettingsAction | null {
     case "setProviderKey":
       return providerId ? keyToSave(providerId) : null;
     case "clearProviderKey":
+    case "testProviderKey":
     case "removeCustomProvider":
       return providerId ? { type: action, providerId } : null;
     case "saveCustomProvider":

@@ -210,6 +210,16 @@ function customGroup(ctx: ViewContext): Group {
 const PROVIDER_SEARCH = "self-hosted vllm azure groq together mistral xai fireworks company proxy";
 const WIRE_LABELS = { chat: "Chat Completions", responses: "Responses" } as const;
 
+/** Checks the saved key against the service right here, instead of in the chat's model menu. */
+function testButton(ctx: ViewContext, provider: SettingsProvider, id: string): string {
+  return button("Test", data({ action: "testProviderKey", "provider-id": provider.id }), {
+    variant: "ghost",
+    focus: `${id}-test`,
+    busy: ctx.busy.has(actionKey({ type: "testProviderKey", providerId: provider.id })),
+    label: `Test the connection to ${provider.name}`,
+  });
+}
+
 function customRow(ctx: ViewContext, provider: SettingsProvider): Row {
   const id = `custom-${provider.id}`;
   const key = provider.hasKey ? `Key saved${provider.keyHint ? ` (${provider.keyHint})` : ""}` : "No key";
@@ -223,6 +233,7 @@ function customRow(ctx: ViewContext, provider: SettingsProvider): Row {
       focus: `${id}-edit`,
       label: `Edit ${provider.name}`,
     }) +
+    testButton(ctx, provider, id) +
     (provider.hasKey
       ? button("Remove key", data({ action: "clearProviderKey", "provider-id": provider.id }), {
           variant: "ghost",
@@ -422,7 +433,7 @@ function keyRow(ctx: ViewContext, provider: SettingsProvider, index: number): Ro
     : "";
   return {
     id,
-    html: row(field, replace + remove, { badge: dot(tone) }),
+    html: row(field, (provider.hasKey ? testButton(ctx, provider, id) : "") + replace + remove, { badge: dot(tone) }),
     search: `${provider.name} ${provider.id} api key byok ${description}`,
   };
 }

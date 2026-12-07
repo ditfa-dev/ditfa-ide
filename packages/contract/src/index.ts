@@ -546,6 +546,8 @@ export interface VoiceView {
   level: number;
   /** What was heard so far (conversation) or the last dictation. */
   transcript: string;
+  /** Dictation: a first guess at the phrase still being spoken, replaced by the typed text once the user pauses. */
+  interim?: string;
   error: string | null;
   /** Where the microphone is: this panel, a system recorder, or a small browser window. */
   source: "panel" | "system" | "browser" | null;
@@ -823,6 +825,8 @@ export type WebviewMessage =
   /** `code` comes from the panel's own field; without it the host asks. */
   | { type: "pasteSignInCode"; code?: string }
   | { type: "cancelSignIn" }
+  /** Stops every conversation at work, the open one and those out of sight. */
+  | { type: "stopAll" }
   /** Opens Ditfa Settings, at `section` (such as "models") when given. */
   | { type: "openProfile"; section?: string }
   | { type: "openUpgrade" }

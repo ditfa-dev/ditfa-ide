@@ -18,6 +18,7 @@ export interface DitfaSettings {
   attachActiveFile: boolean;
   /** Stop a turn past this many tokens. 0 turns the guard off. */
   maxTokensPerTurn: number;
+  maxParallelConversations: number;
   env: Record<string, string>;
   chatMode: ChatMode;
   /** What a message typed during a turn does: wait for the turn to end, or join it. */
@@ -68,6 +69,7 @@ export function readSettings(scope?: vscode.Uri): DitfaSettings {
     },
     attachActiveFile: config.get<boolean>("autoContext.activeFile", true),
     maxTokensPerTurn: Math.max(0, config.get<number>("maxTokensPerTurn", 0)),
+    maxParallelConversations: Math.min(10, Math.max(1, Math.floor(config.get<number>("maxParallelConversations", 3) || 3))),
     env: config.get<Record<string, string>>("env", {}) ?? {},
     // 0.3 had no chat mode: its read-only "Plan" mode lived in the sandbox setting.
     chatMode: VALID_CHAT_MODES.includes(chatMode)
