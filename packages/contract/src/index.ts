@@ -546,6 +546,8 @@ export interface VoiceView {
   level: number;
   /** What was heard so far (conversation) or the last dictation. */
   transcript: string;
+  /** Dictation: a first guess at the phrase still being spoken, replaced by the typed text once the user pauses. */
+  interim?: string;
   error: string | null;
   /** Where the microphone is: this panel, a system recorder, or a small browser window. */
   source: "panel" | "system" | "browser" | null;
@@ -632,12 +634,17 @@ export interface FileSuggestion {
   kind: "file" | "folder";
 }
 
+/** How a conversation is doing: its dot in the history (blue running, amber waiting, green done, red failed). */
+export type ThreadRunStatus = "running" | "waiting" | "done" | "failed";
+
 export interface ThreadSummary {
   id: string;
   title: string;
   updatedAt: number;
   provider: string;
   active: boolean;
+  /** Absent when nothing is running and nothing finished out of sight. */
+  status?: ThreadRunStatus;
 }
 
 export interface ModelChoice {
@@ -651,6 +658,8 @@ export interface ModelChoice {
   /** Not on the user's plan: shown with a lock and the plan that unlocks it. */
   locked?: boolean;
   requiredPlan?: string | null;
+  /** Tokens the model takes, when the provider's list says (OpenRouter, Anthropic and others do) and nothing else is known. */
+  contextWindow?: number | null;
 }
 
 /** A provider as the model menu shows it: a tab, with whether it can answer right now. */
@@ -720,6 +729,8 @@ export type HostMessage =
   | { type: "focusComposer" }
   | { type: "fileSuggestions"; token: string; results: FileSuggestion[] }
   | { type: "threads"; threads: ThreadSummary[]; query: string }
+  /** How every conversation is doing, by thread id: the history's dots and the badge on its button. */
+  | { type: "threadStatus"; statuses: Record<string, ThreadRunStatus> }
   | { type: "models"; catalog: ModelCatalog }
   | { type: "setupOptions"; options: SetupOption[] }
   | { type: "slashCommands"; commands: SlashCommand[] }
@@ -814,7 +825,10 @@ export type WebviewMessage =
   /** `code` comes from the panel's own field; without it the host asks. */
   | { type: "pasteSignInCode"; code?: string }
   | { type: "cancelSignIn" }
-  | { type: "openProfile" }
+  /** Stops every conversation at work, the open one and those out of sight. */
+  | { type: "stopAll" }
+  /** Opens Ditfa Settings, at `section` (such as "models") when given. */
+  | { type: "openProfile"; section?: string }
   | { type: "openUpgrade" }
   | { type: "queueRemove"; id: string }
   /** Takes a queued message back into the composer to change it. */

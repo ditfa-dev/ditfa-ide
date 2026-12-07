@@ -160,9 +160,40 @@ export function parseModelList(body: unknown): ModelChoice[] {
         : typeof raw.name === "string"
           ? raw.name
           : id;
-    models.push({ id, label, description: null, efforts: [], isDefault: false });
+    models.push({ id, label, description: null, efforts: [], isDefault: false, contextWindow: listedWindow(raw) });
   }
   return models.sort((a, b) => b.id.localeCompare(a.id));
+}
+
+/** The window a `/models` entry states, under any of the names services use for it. */
+function listedWindow(raw: Record<string, unknown>): number | null {
+  for (const key of ["context_length", "context_window", "max_input_tokens", "max_context_length", "inputTokenLimit"]) {
+    const value = raw[key];
+    if (typeof value === "number" && Number.isFinite(value) && value > 0) return Math.floor(value);
+  }
+  const top = raw.top_provider as { context_length?: unknown } | undefined;
+  return typeof top?.context_length === "number" && top.context_length > 0 ? Math.floor(top.context_length) : null;
+}
+
+/**
+ * The auth headers for a provider's `/models`. Anthropic's native API takes the key in `x-api-key` only: a key sent as
+ * a bearer token as well can be read as an OAuth token and the request refused (401).
+ */
+export function modelListAuth(providerId: string, apiKey: string | undefined): Record<string, string> {
+  if (!apiKey) return {};
+  if (providerId !== "anthropic") return { Authorization: `Bearer ${apiKey}` };
+  return { "anthropic-version": "2023-06-01", "x-api-key": apiKey };
+}
+
+/** The message an API put in its error body (`{"error":{"message":…}}`), cut short; never the key. */
+async function apiErrorMessage(response: Response): Promise<string> {
+  try {
+    const body = (await response.json()) as { error?: { message?: unknown } | string; message?: unknown };
+    const raw = typeof body.error === "string" ? body.error : (body.error?.message ?? body.message);
+    return typeof raw === "string" ? raw.replace(/\s+/g, " ").trim().slice(0, 200) : "";
+  } catch {
+    return "";
+  }
 }
 
 /** True when a local model server answers on `baseUrl`. */
@@ -198,6 +229,11 @@ export class ProviderRegistry {
   invalidate(): void {
     this.providerCache = undefined;
     this.modelCache.clear();
+  }
+
+  /** Drops one provider's cached model list, so the next request asks the service again. */
+  forgetModels(providerId: string): void {
+    this.modelCache.delete(providerId);
   }
 
   async listProviders(cwd?: string): Promise<ProviderInfo[]> {
@@ -339,18 +375,14 @@ export class ProviderRegistry {
     apiKey?: string,
     extraHeaders: Record<string, string> = {},
   ): Promise<ModelChoice[]> {
-    const headers: Record<string, string> = { ...extraHeaders };
-    if (apiKey) {
-      headers.Authorization = `Bearer ${apiKey}`;
-      if (provider.id === "anthropic") {
-        headers["x-api-key"] = apiKey;
-        headers["anthropic-version"] = "2023-06-01";
-      }
-    }
+    const headers: Record<string, string> = { ...extraHeaders, ...modelListAuth(provider.id, apiKey) };
 
     let response: Response;
     try {
-      const query = provider.query ? new URLSearchParams(provider.query).toString() : "";
+      const params = new URLSearchParams(provider.query ?? {});
+      // Anthropic pages its list 20 at a time unless asked for more.
+      if (provider.id === "anthropic" && !params.has("limit")) params.set("limit", "1000");
+      const query = params.toString();
       response = await fetch(`${provider.baseUrl}/models${query ? `?${query}` : ""}`, {
         headers,
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
@@ -363,7 +395,13 @@ export class ProviderRegistry {
       );
     }
     if (response.status === 401 || response.status === 403) {
-      throw new Error(`${provider.name} rejected the API key.`);
+      // The service's own words say why (a revoked key, a region, a missing permission), not only that it refused.
+      const detail = apiKey ? (await apiErrorMessage(response)).split(apiKey).join("…") : await apiErrorMessage(response);
+      throw new Error(
+        response.status === 401
+          ? `${provider.name} rejected the API key${detail ? `: ${detail}` : "."}`
+          : `${provider.name} refused the request (HTTP 403)${detail ? `: ${detail}` : "."}`,
+      );
     }
     if (!response.ok) {
       throw new Error(`${provider.name} answered HTTP ${response.status}.`);

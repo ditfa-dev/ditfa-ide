@@ -9,15 +9,15 @@ import {
 
 describe("context limits", () => {
   it("asks for 500K at most, and never more than the model's listing", () => {
-    expect(contextLimits(1_000_000, true)).toEqual({ window: 500_000, compactAt: 450_000 });
-    expect(contextLimits(1_000_000, false)).toEqual({ window: 500_000, compactAt: 450_000 });
-    expect(contextLimits(200_000, true)).toEqual({ window: 200_000, compactAt: 180_000 });
+    expect(contextLimits(1_000_000, "cloud")).toEqual({ window: 500_000, compactAt: 450_000 });
+    expect(contextLimits(1_000_000, "local")).toEqual({ window: 500_000, compactAt: 450_000 });
+    expect(contextLimits(200_000, "cloud")).toEqual({ window: 200_000, compactAt: 180_000 });
   });
 
-  it("gives Ditfa's own unlisted models 500K and leaves other unlisted models to the engine", () => {
-    expect(contextLimits(null, true)).toEqual({ window: 500_000, compactAt: 450_000 });
-    expect(contextLimits(null, false)).toBeNull();
-    expect(contextLimits(0, false)).toBeNull();
+  it("gives an unlisted cloud model 500K and leaves an unlisted local model to the engine", () => {
+    expect(contextLimits(null, "cloud")).toEqual({ window: 500_000, compactAt: 450_000 });
+    expect(contextLimits(null, "local")).toBeNull();
+    expect(contextLimits(0, "local")).toBeNull();
   });
 });
 

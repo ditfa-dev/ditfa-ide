@@ -2,7 +2,7 @@
   "name": "ditfa-code",
   "displayName": "Ditfa Code",
   "description": "The AI coding agent that shows its work. Tab autocomplete, any model, your own keys or a Ditfa plan, review and undo every change hunk by hunk, checkpoints without Git, and a sandbox the engine enforces.",
-  "version": "1.3.0",
+  "version": "1.5.0",
   "publisher": "ditfa",
   "license": "Apache-2.0",
   "icon": "media/icon.png",
@@ -460,6 +460,14 @@
           "description": "Let sandboxed commands reach the network, for example to install packages.",
           "scope": "resource"
         },
+        "ditfa.maxParallelConversations": {
+          "type": "number",
+          "default": 3,
+          "minimum": 1,
+          "maximum": 10,
+          "markdownDescription": "How many conversations may run at the same time. A message sent past the limit waits in the queue until one of them finishes.",
+          "scope": "application"
+        },
         "ditfa.maxTokensPerTurn": {
           "type": "number",
           "default": 0,
@@ -711,6 +719,12 @@
           "default": true,
           "description": "In voice mode, keep listening after each reply and stop when you go quiet.",
           "scope": "window"
+        },
+        "ditfa.voice.livePreviewOnline": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "While you dictate online (Ditfa Voice or your OpenAI key), show a first guess at the phrase you are saying before you pause. Each guess sends the phrase so far again, so it uses several times the speech time. Offline dictation always shows it.",
+          "scope": "application"
         },
         "ditfa.voice.autoSendDictation": {
           "type": "boolean",

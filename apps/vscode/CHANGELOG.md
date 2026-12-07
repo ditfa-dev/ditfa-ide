@@ -5,6 +5,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.5.0] — 2026-12-08
+
+### Added
+
+- **Several conversations at once.** Opening another conversation, or starting a new one, no longer stops the one that is working: it carries on in the background, with its own approvals, questions, queued messages and context. Its approval cards wait in that conversation and show when you go back to it. Up to three run at once (`ditfa.maxParallelConversations`, 1–10): a message sent past the limit stays in the box, to send when one finishes. A conversation out of sight keeps its own model, and the limit on tokens per turn holds for each of them. **Stop all** in the history stops every conversation at work.
+- **How each conversation is doing, in the history.** A dot next to each conversation: blue and pulsing while it works, amber when it needs you (an approval or a question), green when it finished while you were elsewhere, red when it stopped with an error. Opening a finished conversation clears its dot. The history button shows a dot too, and the history says how many are running.
+- **A clearer history.** Conversations are grouped by Today, Yesterday, This week and Earlier, with the provider's name, the open one marked, and a New conversation button next to search.
+- **Dictation, redone.** While you talk the box shows a live meter, a timer and, with offline dictation, a first guess at the phrase you are saying; each phrase is typed in as soon as you pause. Online the guess is off by default, since each one sends the phrase so far again (several times the speech time); `ditfa.voice.livePreviewOnline` turns it on. **Cancel** (or Esc) stops and takes the dictated words back out, **Done** (or Enter) keeps them for you to read over, and **Send** stops and sends the message once the last words are in.
+
+### Changed
+
+- **A 500K-token context window for every cloud model**, from the first message of a window, and for older conversations once reopened. It is never more than the size a model's listing states (Ditfa's catalog, and services such as OpenRouter that list sizes); models on this machine or your local network keep the engine's size. The sizes are read when Ditfa starts and when you switch provider. A model of your own key whose service states no size gets 500K: if it holds less, the conversation is compacted and the message sent again when the service says it is full. Each conversation has its own window and its own gauge.
+- **Test a key in Settings.** **Test** next to a saved key asks the service anew for its models and says how many it offers, or why it refused, without leaving Settings.
+- **A full context window recovers by itself.** When the service says a conversation no longer fits the model (OpenAI's error code, or the usual wording: "maximum context length", "prompt is too long"), it is compacted and your message sent again, once. A service that words it otherwise still shows the error with a Compact button.
+- **Keys, models and providers** in the model menu now opens Settings at Models, also when Settings is already open on another section.
+- New icons for Settings (a proper gear), images, the advisor and skills.
+
+### Fixed
+
+- **Anthropic's model list.** The list request sent the key both as `x-api-key` and as a bearer token; it now sends it the way Anthropic documents (`x-api-key` only), and loads the whole list instead of the first 20. When a service still refuses, the message says why in the service's own words, and a 403 (region, permission) no longer reads as a bad key.
+- **Conversation titles no longer show Ditfa's hidden notes** ("hi <ditfa-context> - note: Mode: Auto…").
+- A blank conversation no longer picks up messages from another conversation running beside it.
+- Messages waiting in a queue survive an engine restart (new keys, a turn that would not stop): the open conversation keeps them, and one that was running out of sight shows red and keeps them, paused, until you open it. New keys wait for background conversations to finish, and say so.
+- The "/" list follows the engine after it restarts, and Shift+Enter makes a new line even while the "@" or "/" list is open.
+- **"@" always lists files.** With no file open in the editor, "@" showed nothing; it now lists the workspace's files after the open tabs (without build output and dependencies). Folders show as folders, a late search no longer reopens a list you typed past or covers another menu, and "@" right after a Persian zero-width joiner works.
+- **"/" commands.** Picking a command or skill removes only the "/name" you typed, not the rest of the message; commands whose name starts with what you typed come first; and the Commands and Reference tiles in the sliders menu work when the box already has text.
+- `/compact` in an empty conversation says there is nothing to compact instead of doing nothing.
+
 ## [1.3.0] — 2026-12-07
 
 ### Added

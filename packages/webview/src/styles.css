@@ -1206,13 +1206,84 @@ button.large {
     visibility: visible;
   }
 }
+.history-search-box {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--input-bg, transparent);
+  color: var(--muted);
+}
+.history-search-box:focus-within {
+  border-color: var(--accent, var(--focus));
+}
+.history-search-box .pop-search {
+  border: 0;
+  background: transparent;
+  padding-inline: 0;
+}
+.history-summary:empty {
+  display: none;
+}
+.history-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px 0;
+  font-size: 11px;
+  color: var(--run-blue);
+}
+.history-stop {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--border, rgba(128, 128, 128, 0.3));
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg, inherit);
+  font: inherit;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+.history-stop:hover {
+  border-color: var(--run-red);
+  color: var(--run-red);
+}
+.history-stop .icon {
+  width: 10px;
+  height: 10px;
+}
+.history-group {
+  padding: 10px 8px 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.history-row.active {
+  box-shadow: inset 2px 0 0 var(--accent, var(--focus));
+}
 .history-open {
   flex: 1;
   min-width: 0;
   display: flex;
-  flex-direction: column;
-  padding: 4px 7px;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 7px;
   text-align: start;
+}
+.history-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 }
 .history-title {
   overflow: hidden;
@@ -1222,6 +1293,74 @@ button.large {
 .history-open small {
   color: var(--muted);
   font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* How each conversation is doing: blue working, amber needs the user, green done, red failed. */
+:root {
+  --run-blue: #4d9fff;
+  --run-amber: #e5a33b;
+  --run-green: #3fb27f;
+  --run-red: #e5534b;
+}
+.run-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--border);
+  opacity: 0.55;
+}
+.run-dot.running,
+.history-badge.running {
+  background: var(--run-blue);
+  opacity: 1;
+  animation: run-pulse 1.4s ease-in-out infinite;
+}
+.run-dot.waiting,
+.history-badge.waiting {
+  background: var(--run-amber);
+  opacity: 1;
+  animation: run-pulse 1s ease-in-out infinite;
+}
+.run-dot.done,
+.history-badge.done {
+  background: var(--run-green);
+  opacity: 1;
+}
+.run-dot.failed,
+.history-badge.failed {
+  background: var(--run-red);
+  opacity: 1;
+}
+.run-label.running { color: var(--run-blue); }
+.run-label.waiting { color: var(--run-amber); }
+.run-label.done { color: var(--run-green); }
+.run-label.failed { color: var(--run-red); }
+@keyframes run-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 0%, transparent); transform: scale(1); opacity: 1; }
+  50% { transform: scale(0.82); opacity: 0.45; }
+}
+.history-button {
+  position: relative;
+}
+.history-badge {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1.5px solid var(--bg);
+  box-sizing: content-box;
+}
+@media (prefers-reduced-motion: reduce) {
+  .run-dot,
+  .history-badge {
+    animation: none !important;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3798,4 +3937,134 @@ button.primary.danger-fill {
 }
 .q-actions .spacer {
   flex: 1;
+}
+
+/* Dictation: cancel, a live meter with a timer, done, and send, like a phone's voice note. */
+.voice-bar:not(.setup) {
+  flex-wrap: wrap;
+  row-gap: 4px;
+  padding: 6px 8px 6px;
+}
+.dict-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+  transition: background 0.12s ease, transform 0.12s ease;
+}
+.dict-btn:hover {
+  background: var(--hover);
+}
+.dict-btn:active {
+  transform: scale(0.94);
+}
+.dict-btn.cancel:hover {
+  color: var(--run-red);
+  border-color: color-mix(in srgb, var(--run-red) 50%, var(--border));
+}
+.dict-btn.done {
+  border-color: transparent;
+  background: var(--vscode-button-secondaryBackground, var(--hover));
+}
+.dict-btn.send {
+  border-color: transparent;
+  background: var(--vscode-button-background, var(--accent));
+  color: var(--vscode-button-foreground, #fff);
+}
+.dict-btn.send:hover {
+  background: var(--vscode-button-hoverBackground, var(--accent));
+}
+.dict-track {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border-radius: 15px;
+  background: color-mix(in srgb, var(--run-blue) 9%, transparent);
+  border: 1px solid color-mix(in srgb, var(--run-blue) 22%, transparent);
+}
+.dict-rec {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.dict-track.live .dict-rec {
+  background: var(--run-red);
+  animation: run-pulse 1.2s ease-in-out infinite;
+}
+.dict-wave {
+  flex: 1;
+  min-width: 0;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  overflow: hidden;
+}
+.dict-wave span {
+  flex: none;
+  width: 2.5px;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--run-blue);
+  transform-origin: center;
+  transition: transform 0.09s linear;
+}
+.dict-time {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.dict-status {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 40px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.dict-status.error {
+  flex-basis: auto;
+  flex: 1;
+  padding-inline: 4px;
+  color: var(--run-red);
+  font-size: 12px;
+}
+.dict-status .icon {
+  width: 13px;
+  height: 13px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dict-track.live .dict-rec,
+  .dict-wave span {
+    animation: none;
+    transition: none;
+  }
+}
+
+/* A first guess at the phrase being spoken; the typed text replaces it at the pause. */
+.dict-interim {
+  flex-basis: 100%;
+  padding: 2px 40px 0;
+  font-size: 12px;
+  font-style: italic;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

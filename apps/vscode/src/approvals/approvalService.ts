@@ -13,6 +13,8 @@ import type { Logger } from "@ditfa-ide/vscode/util/logger";
 interface Outstanding {
   request: ApprovalRequest;
   resolve: (answer: ApprovalAnswer) => void;
+  /** The conversation that asked: several can run at once, and only the open one's cards are shown. */
+  threadId: string | null;
 }
 
 /**
@@ -28,6 +30,7 @@ export class ApprovalService implements vscode.Disposable {
   private counter = 0;
   /** The JSON-RPC request behind the approval being asked right now. */
   private currentRequestId: RequestId | null = null;
+  private currentThreadId: string | null = null;
   private readonly byRequestId = new Map<RequestId, Set<string>>();
   /**
    * Hunks the user left out of an approved edit. The engine can only take a whole
@@ -47,9 +50,40 @@ export class ApprovalService implements vscode.Disposable {
     return [...this.outstanding.values()].map((entry) => entry.request);
   }
 
+  /** The requests one conversation is waiting on. A request that named no thread belongs to every one. */
+  pendingFor(threadId: string | null): ApprovalRequest[] {
+    return [...this.outstanding.values()]
+      .filter((entry) => entry.threadId === null || entry.threadId === threadId)
+      .map((entry) => entry.request);
+  }
+
+  /** Conversations with a question or approval waiting on the user. */
+  waitingThreads(): Set<string> {
+    const threads = new Set<string>();
+    for (const entry of this.outstanding.values()) if (entry.threadId) threads.add(entry.threadId);
+    return threads;
+  }
+
+  /** Cancels what one conversation is waiting on, when its turn ends; the others keep theirs. */
+  cancelThread(threadId: string | null): void {
+    let changed = false;
+    for (const [id, entry] of this.outstanding) {
+      // A request that named no thread is cancelled with any turn; a named one only with its own conversation.
+      if (entry.threadId !== null && entry.threadId !== threadId) continue;
+      this.outstanding.delete(id);
+      entry.resolve(cancelAnswer(id, entry.request.kind));
+      changed = true;
+    }
+    if (changed) this.changeEmitter.fire(this.pending);
+  }
+
   /** Handles a server request, returning the JSON-RPC result payload. */
   async handle(request: ServerRequest): Promise<unknown> {
     this.currentRequestId = request.id;
+    // Older ditfa builds name the conversation `conversationId`.
+    const params = request.params as { threadId?: unknown; conversationId?: unknown } | undefined;
+    const thread = params?.threadId ?? params?.conversationId;
+    this.currentThreadId = typeof thread === "string" ? thread : null;
     try {
       return await this.dispatch(request);
     } finally {
@@ -238,7 +272,7 @@ export class ApprovalService implements vscode.Disposable {
 
   private ask(request: ApprovalRequest): Promise<ApprovalAnswer> {
     return new Promise<ApprovalAnswer>((resolve) => {
-      this.outstanding.set(request.id, { request, resolve });
+      this.outstanding.set(request.id, { request, resolve, threadId: this.currentThreadId });
       if (this.currentRequestId !== null) {
         const ids = this.byRequestId.get(this.currentRequestId) ?? new Set<string>();
         ids.add(request.id);

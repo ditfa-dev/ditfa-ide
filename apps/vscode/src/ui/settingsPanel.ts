@@ -26,13 +26,15 @@ export interface SettingsDataSource {
    */
   update(key: SettingKey, value: unknown): Promise<void>;
   /** Throwing shows the error's message next to the action. */
-  action(action: SettingsSourceAction): Promise<void>;
+  /** Runs an action; a string it returns is shown as the confirmation instead of the usual one. */
+  action(action: SettingsSourceAction): Promise<void | string>;
 }
 
 export type SettingsLogger = Pick<Logger, "warn" | "error">;
 
 /** Actions that change nothing the snapshot shows, so no fresh one needs to follow them. */
 const READ_ONLY: ReadonlySet<SettingsAction["type"]> = new Set([
+  "testProviderKey",
   "openSkillsFolder",
   "openRules",
   "editSkill",
@@ -69,14 +71,21 @@ export class SettingsPanel {
   private writes: Promise<void> = Promise.resolve();
   private refreshing: Promise<void> | undefined;
   private stale = false;
+  private pendingSection: string | null = null;
   /** Action keys in flight, so a double click does not start a second sign-in. */
   private readonly running = new Set<string>();
   private readonly subscriptions: vscode.Disposable[] = [];
 
   /** Opens the panel, or brings the open one forward. Pass the extension's logger to keep its messages in one place. */
-  static show(context: vscode.ExtensionContext, source: SettingsDataSource, logger: SettingsLogger = consoleLogger): void {
+  static show(
+    context: vscode.ExtensionContext,
+    source: SettingsDataSource,
+    logger: SettingsLogger = consoleLogger,
+    section?: string,
+  ): void {
     if (SettingsPanel.current) {
       SettingsPanel.current.panel.reveal();
+      if (section) SettingsPanel.current.showSection(section);
       return;
     }
     const panel = vscode.window.createWebviewPanel(SettingsPanel.viewType, "Ditfa Settings", vscode.ViewColumn.Active, {
@@ -86,6 +95,13 @@ export class SettingsPanel {
       localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, "dist")],
     });
     SettingsPanel.current = new SettingsPanel(panel, context.extensionUri, source, logger);
+    if (section) SettingsPanel.current.showSection(section);
+  }
+
+  /** Opens a section now, or once the webview has loaded. */
+  private showSection(section: string): void {
+    if (this.ready) void this.post({ type: "showSection", section });
+    else this.pendingSection = section;
   }
 
   private constructor(
@@ -133,6 +149,10 @@ export class SettingsPanel {
       case "ready":
         this.ready = true;
         await this.refresh();
+        if (this.pendingSection) {
+          await this.post({ type: "showSection", section: this.pendingSection });
+          this.pendingSection = null;
+        }
         break;
       case "update":
         await this.write(message.key, message.value);
@@ -174,8 +194,8 @@ export class SettingsPanel {
     this.running.add(key);
     await this.post({ type: "busy", key, busy: true });
     try {
-      await this.source.action(action);
-      const done = confirmation(action);
+      const result = await this.source.action(action);
+      const done = typeof result === "string" ? result : confirmation(action);
       if (done) {
         await this.post({ type: "toast", kind: "info", text: done, key });
       }

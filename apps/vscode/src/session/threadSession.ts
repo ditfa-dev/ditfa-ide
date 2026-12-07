@@ -5,6 +5,7 @@ import type {
   RequestParams,
   SandboxPolicy,
   ServerNotification,
+  ThreadResumeResponse,
   ThreadStartResponse,
   TurnError,
   UserInput,
@@ -94,6 +95,7 @@ export class ThreadSession implements vscode.Disposable {
   private turnStartMark: UsageMark | undefined;
   private turnModel: string | null = null;
   private retryEntryId: string | null = null;
+  private overflowed = false;
   /** The last fatal error, so `turn/completed` repeating it does not add a second card. */
   private lastErrorMessage: string | null = null;
   private lastUserMessage: { text: string; input: UserInput[] } | null = null;
@@ -103,6 +105,8 @@ export class ThreadSession implements vscode.Disposable {
   /** How the latest turn ended: the queue holds back after a failure or a Stop. */
   private lastStatus: "completed" | "failed" | "interrupted" | null = null;
   private pendingMode: ChatMode = "auto";
+  /** Between `thread/start` (or resume) going out and its response coming back. */
+  private opening = false;
   private commandCounts = new Map<string, number>();
   private clientMessageCounter = 0;
   /** Things the agent should hear with the next message, such as hunks the user undid. */
@@ -145,6 +149,11 @@ export class ThreadSession implements vscode.Disposable {
 
   get threadId(): string | null {
     return this.context?.threadId ?? null;
+  }
+
+  /** The model this conversation runs on, as the engine reported it. */
+  get contextModel(): string | null {
+    return this.context?.model || null;
   }
 
   get turnActive(): boolean {
@@ -191,7 +200,13 @@ export class ThreadSession implements vscode.Disposable {
       config,
       ...(dynamicTools.length > 0 ? { dynamicTools: [...dynamicTools] } : {}),
     };
-    const response = await this.client.request("thread/start", params);
+    this.opening = true;
+    let response: ThreadStartResponse;
+    try {
+      response = await this.client.request("thread/start", params);
+    } finally {
+      this.opening = false;
+    }
     const context = this.adoptThread(response);
     if (this.entries.size > 0) {
       void this.persist();
@@ -206,15 +221,21 @@ export class ThreadSession implements vscode.Disposable {
     config: Record<string, JsonValue> | null = null,
   ): Promise<ThreadContext> {
     this.reset();
-    const response = await this.client.request("thread/resume", {
-      threadId,
-      cwd: cwd ?? null,
-      model: settings.model || null,
-      modelProvider: settings.provider || null,
-      approvalPolicy: settings.approvalPolicy,
-      sandbox: settings.sandboxMode,
-      config,
-    });
+    this.opening = true;
+    let response: ThreadResumeResponse;
+    try {
+      response = await this.client.request("thread/resume", {
+        threadId,
+        cwd: cwd ?? null,
+        model: settings.model || null,
+        modelProvider: settings.provider || null,
+        approvalPolicy: settings.approvalPolicy,
+        sandbox: settings.sandboxMode,
+        config,
+      });
+    } finally {
+      this.opening = false;
+    }
 
     const stored = await this.store.load(threadId);
     const turns = response.thread.turns;
@@ -399,6 +420,16 @@ export class ThreadSession implements vscode.Disposable {
     return this.lastStatus;
   }
 
+  /** Whether the latest turn failed because the conversation no longer fit the model's window. */
+  get lastTurnOverflowed(): boolean {
+    return this.overflowed;
+  }
+
+  /** Whether there is a message to send again. */
+  get hasLastMessage(): boolean {
+    return this.lastUserMessage !== null && this.lastUserMessage !== undefined;
+  }
+
   /** The latest answer in full, when the latest turn produced one. */
   lastAnswerText(): string | null {
     const entries = this.orderedEntries();
@@ -478,6 +509,10 @@ export class ThreadSession implements vscode.Disposable {
     if (threadId && this.context && threadId !== this.context.threadId) {
       return;
     }
+    // A blank chat owns no thread yet: what other conversations, running alongside, say is not its business.
+    if (threadId && !this.context && !this.opening) {
+      return;
+    }
 
     switch (notification.method) {
       case "thread/started":
@@ -498,6 +533,7 @@ export class ThreadSession implements vscode.Disposable {
         this.turnStartMark = this.currentMark();
         this.turnModel = this.context?.model ?? null;
         this.lastErrorMessage = null;
+        this.overflowed = false;
         this.commandCounts.clear();
         this.plan = [];
         this.planExplanation = null;
@@ -903,6 +939,7 @@ export class ThreadSession implements vscode.Disposable {
   }
 
   private pushError(error: TurnError, turnId: string): void {
+    if (suggestAction(error) === "compact") this.overflowed = true;
     this.upsert({
       id: `error-${Date.now()}-${this.entryOrder.length}`,
       kind: "error",
@@ -927,13 +964,18 @@ export class ThreadSession implements vscode.Disposable {
   }
 }
 
+/** How services word a request that no longer fits the model's window. */
+const CONTEXT_FULL =
+  /context[_ ](length|window)[_ ]exceeded|maximum context length|exceeds the context window|prompt is too long|too many (input )?tokens|input (is )?too long|context length of \d+/i;
+
 /** Maps an engine error onto the one action that would fix it. */
 function suggestAction(error: TurnError): ErrorAction {
   const info = JSON.stringify(error.ditfaErrorInfo ?? "").toLowerCase();
   if (info.includes("unauthorized")) {
     return "signIn";
   }
-  if (info.includes("contextwindowexceeded")) {
+  // The engine tags a full window only when the service uses OpenAI's code; others say it in the message.
+  if (info.includes("contextwindowexceeded") || CONTEXT_FULL.test(error.message)) {
     return "compact";
   }
   if (info.includes("usagelimit") || info.includes("usagenotincluded") || info.includes("modelcap")) {

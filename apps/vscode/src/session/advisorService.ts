@@ -30,7 +30,8 @@ export interface AdvisorDeps {
  * a conversation from before has no tool, and choosing an advisor there says so instead of pretending.
  */
 export class AdvisorService {
-  private readonly calls = new Set<AbortController>();
+  /** Calls in flight, with the conversation each one is for. */
+  private readonly calls = new Map<AbortController, string | null>();
 
   constructor(private readonly deps: AdvisorDeps) {}
 
@@ -80,7 +81,7 @@ export class AdvisorService {
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), CALL_TIMEOUT_MS);
-    this.calls.add(controller);
+    this.calls.set(controller, params.threadId);
     try {
       const text = await this.deps.consult(advisor.ref, ADVISOR_SYSTEM_PROMPT, messages, controller.signal);
       return text ? reply(text, true) : reply("The advisor sent an empty answer. Continue with your own judgement.", false);
@@ -97,8 +98,18 @@ export class AdvisorService {
 
   /** Stops calls in flight, when the engine goes away. */
   cancelAll(): void {
-    for (const controller of this.calls) controller.abort();
+    for (const controller of this.calls.keys()) controller.abort();
     this.calls.clear();
+  }
+
+  /** Stops one conversation's calls, when the user stops its turn; the others keep theirs. */
+  cancelThread(threadId: string | null): void {
+    for (const [controller, owner] of this.calls) {
+      if (owner === threadId) {
+        controller.abort();
+        this.calls.delete(controller);
+      }
+    }
   }
 
   private choices(): Record<string, AdvisorChoice> {

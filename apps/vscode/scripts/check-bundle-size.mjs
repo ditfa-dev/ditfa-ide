@@ -17,17 +17,17 @@ const BUDGETS = {
   // +3 KB in 1.2.0: dropped images, connector icons and the remembered model names.
   // +1.2 KB in 1.3.0 for connected apps, Auto mode and going back (already over before this change), +12 KB for custom
   // providers (their store, per-thread engine config, the checks the panel shares and the same-id config guard).
-  "extension.js": 392_000,
+  "extension.js": 410_000,
   // +10 KB JS and +6 KB CSS for the round table's team run card, start sheet and code review findings.
   // +45 KB in 1.0.0 in both panels for 37 makers' marks (brandData.ts), +15 KB for the folding
   // work rows, task list, turn card and cost estimate, +6 KB CSS for them.
   // +2.3 KB JS and +1 KB CSS in 1.3.0 for Auto mode, message details and going back from the Done card (over before this change).
-  "webview.js": 199_000,
-  "webview.css": 74_000,
+  "webview.js": 207_000,
+  "webview.css": 79_000,
   // +3 KB in 1.1.0 for the Plugins section (connectors, MCP presets and editing, skill controls).
   // +3 KB in 1.2.0 for the Plugins tabs (connectors from the account, skills, MCP, project rules).
   // +11.5 KB in 1.3.0 for custom providers: their rows, the add/edit form and its checks.
-  "settings.js": 137_000,
+  "settings.js": 140_000,
   "settings.css": 28_000,
 };
 

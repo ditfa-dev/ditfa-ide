@@ -86,16 +86,16 @@ export const MAX_CONTEXT_WINDOW = 500_000;
 export const AUTO_COMPACT_SHARE = 0.9;
 
 /**
- * The context window and auto-compaction point to ask the engine for: up to 500K, never above what the model's
- * listing says it takes. A model of Ditfa's own with no size listed gets the full 500K; any other unlisted model
- * keeps the engine's default (null), which is safer than a guess.
+ * The context window and auto-compaction point to ask the engine for: 500K, never above what the model's listing says
+ * it takes. A cloud model with no size listed (or a list not loaded yet) gets the full 500K. A model on this machine
+ * keeps the engine's default (null): small local models hold far less, and a guess there breaks every long chat.
  */
 export function contextLimits(
   listedWindow: number | null | undefined,
-  ownModel: boolean,
+  where: "cloud" | "local",
 ): { window: number; compactAt: number } | null {
   const listed = listedWindow && Number.isFinite(listedWindow) && listedWindow > 0 ? Math.floor(listedWindow) : null;
-  if (!listed && !ownModel) return null;
+  if (!listed && where === "local") return null;
   const window = Math.min(MAX_CONTEXT_WINDOW, listed ?? MAX_CONTEXT_WINDOW);
   return { window, compactAt: Math.floor(window * AUTO_COMPACT_SHARE) };
 }

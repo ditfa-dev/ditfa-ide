@@ -73,7 +73,9 @@ export function activate(context: vscode.ExtensionContext): void {
   const settings = new ControllerSettingsSource(controller, context, logger, devices);
   context.subscriptions.push(
     settings,
-    vscode.commands.registerCommand("ditfa.openSettingsPanel", () => SettingsPanel.show(context, settings, logger)),
+    vscode.commands.registerCommand("ditfa.openSettingsPanel", (section?: unknown) =>
+      SettingsPanel.show(context, settings, logger, typeof section === "string" ? section : undefined),
+    ),
   );
 
   registerCommands(context, controller, view, logger);

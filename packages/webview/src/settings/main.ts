@@ -119,6 +119,9 @@ vscode.postMessage({ type: "ready" });
 
 function receive(message: SettingsHostMessage): void {
   switch (message.type) {
+    case "showSection":
+      open(message.section);
+      return;
     case "snapshot":
       snapshot = message.snapshot;
       loadError = null;
@@ -416,6 +419,7 @@ function actionFrom(element: HTMLElement): SettingsAction | null {
     case "setProviderKey":
       return providerId ? keyToSave(providerId) : null;
     case "clearProviderKey":
+    case "testProviderKey":
     case "removeCustomProvider":
       return providerId ? { type: action, providerId } : null;
     case "saveCustomProvider":
