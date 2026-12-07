@@ -506,7 +506,12 @@ export class DitfaController implements vscode.Disposable {
   private async refuseShadowedProvider(mode: ChatMode): Promise<void> {
     const id = this.effectiveSettings(mode).provider;
     if (!id || !this.customProviders.find(id) || !this.providers) return;
-    if (await this.providers.shadowedUserProvider(id, resolveWorkspaceRoot())) {
+    const shadowed = await this.providers.shadowedUserProvider(id, resolveWorkspaceRoot()).catch((error: unknown) => {
+      throw new Error(
+        `could not check the Ditfa config for provider "${id}" (${error instanceof Error ? error.message : String(error)}).`,
+      );
+    });
+    if (shadowed) {
       throw new Error(
         `a Ditfa config file also defines the provider "${id}". Remove that [model_providers.${id}] entry, or add the provider again under another name.`,
       );

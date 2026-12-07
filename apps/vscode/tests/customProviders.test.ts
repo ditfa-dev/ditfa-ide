@@ -310,4 +310,24 @@ describe("listing providers", () => {
     const registry = new ProviderRegistry(client, logger, () => providers.providerInfos());
     expect(await registry.shadowedUserProvider("custom-team-gateway")).toBe(false);
   });
+
+  it("reads the config fresh for the check, and fails when it cannot", async () => {
+    let defined = false;
+    let broken = false;
+    const client = {
+      request: async () => {
+        if (broken) throw new Error("engine gone");
+        return { config: { model_providers: defined ? { "custom-team-gateway": { env_key: "X" } } : {} } };
+      },
+    } as unknown as AppServerClient;
+    const { store: providers } = store();
+    await providers.save(input({ key: "sk-test-12345678" }));
+    const registry = new ProviderRegistry(client, logger, () => providers.providerInfos());
+    await registry.listProviders();
+    expect(await registry.shadowedUserProvider("custom-team-gateway")).toBe(false);
+    defined = true; // added to a config file after the list was cached
+    expect(await registry.shadowedUserProvider("custom-team-gateway")).toBe(true);
+    broken = true;
+    await expect(registry.shadowedUserProvider("custom-team-gateway")).rejects.toThrow(/engine gone/);
+  });
 });
