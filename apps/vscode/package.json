@@ -2,7 +2,7 @@
   "name": "ditfa-code",
   "displayName": "Ditfa Code",
   "description": "The AI coding agent that shows its work. Tab autocomplete, any model, your own keys or a Ditfa plan, review and undo every change hunk by hunk, checkpoints without Git, and a sandbox the engine enforces.",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "publisher": "ditfa",
   "license": "Apache-2.0",
   "icon": "media/icon.png",
@@ -618,12 +618,14 @@
           "type": "string",
           "enum": [
             "",
+            "auto",
             "chat",
             "plan",
             "agent"
           ],
           "enumDescriptions": [
             "Remember the last mode chosen in the chat",
+            "Decide for each message: answer, or plan the work, do it and check it",
             "Answer and explain; never edits files",
             "Write a step-by-step plan first, then implement it when you say so",
             "Edit files and run commands to finish the task"

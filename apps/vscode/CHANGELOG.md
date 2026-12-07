@@ -5,6 +5,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.3.0] — 2026-12-07
+
+### Added
+
+- **Custom providers.** Settings → Models → **Other providers** connects any model service that speaks the OpenAI Chat Completions or Responses API: a hosted service, a company gateway, or a server on your network. Give it a name, a base URL (https, or http on this machine or your local network) and, if needed, an API key, extra headers and model ids. Its models show in the chat's model menu like the built-in providers; ids it does not list can be typed. The key and header values stay in your system keychain, and nothing is written to config.toml. Services with only an Anthropic- or Gemini-style API are not supported; most offer an OpenAI-compatible endpoint.
+- **Auto mode, now the default.** Auto picks how to work from the request: it answers a question directly, and for work with several steps it reads first, sets out a plan, carries it out and checks the result. Chat, Plan and Agent are still in the mode menu. If your default mode was Agent, it moves to Auto once; pick Agent again to keep it.
+- **Go back from the Done card.** The undo button at the end of a turn's Done card opens a short confirm card. **Go back** reverts that turn's file changes and every later turn's, removes those messages and puts the prompt back in the box. It works on older turns and after a restart. Side effects of commands stay, and files with unsaved edits are left alone.
+- **Message details.** The info button next to **Ask again** shows when an answer was given: the date, the time and how long ago.
+- **Drop anywhere in the panel.** Dragging files or images over Ditfa Code shows a drop target over the whole panel, not only over the composer.
+- **Advisor (`/advisor`).** Pick a stronger model for a conversation, and the model you chat with consults it when it is stuck, before a large or risky change, or to check a plan. The model you chat with still does the work. The picker lists the models you can reach, strongest first, and each consultation shows in the conversation with the advice it got. The choice is kept per conversation. Conversations started before this version cannot use an advisor; start a new one.
+- **Questions from the agent.** When a request is unclear, or a choice is yours to make, the agent asks one to three short questions. They appear in a card above the message box, in the language you write in. Each option shows its trade-off and the recommended one is marked. You can pick one with a number key or type your own answer. Skip lets the agent go on with its own judgement.
+- **A larger context window.** Ditfa's own models now get up to a 500K-token window, never more than the model's listing says it takes; models of other providers keep their own size. The gauge shows the part a conversation can fill, a little under the full window. Ditfa compacts on its own near the end, and at 85% a card offers to compact first. The size is set when a conversation starts, so switching to a smaller model mid-conversation keeps it until the conversation is reopened.
+
+### Changed
+
+- **A cleaner message box.** Mode, permissions and the context gauge moved into the sliders menu next to the box, together with the advisor. That menu shows how full the context is and opens the context card. The sliders button shows a dot when the context is nearly full, and turns red with full access. `/compact` compacts from the box.
+
+### Fixed
+
+- **Connected apps reach the agent.** Apps connected to your Ditfa account (GitHub, for example) showed as connected while the agent said it had no access. The engine listed their tools once per conversation, so an app connected later never arrived; Ditfa Code now reloads the tools when the connected set changes, and tells the model which apps it has and how their tools are named.
+- **Round table setup no longer throws** when a checkbox had focus as the panel redrew.
+
+### Security
+
+- A custom provider that a Ditfa config file also defines under the same id is not used: the file's key settings would merge into it. The turn stops with a message naming the entry to remove.
+
 ## [1.2.0] — 2026-12-06
 
 ### Fixed

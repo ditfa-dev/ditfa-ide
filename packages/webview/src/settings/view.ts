@@ -1,4 +1,4 @@
-import type { McpTransport, SettingsSnapshot } from "@ditfa-ide/contract/settings";
+import type { McpTransport, SettingsSnapshot, WireApi } from "@ditfa-ide/contract/settings";
 
 /**
  * What every section builder reads. The builders are pure: they turn this into
@@ -32,6 +32,17 @@ export interface McpForm {
   editing?: string | null;
 }
 
+/** The add/edit provider form. The key typed into it is kept apart, out of anything that renders. */
+export interface ProviderForm {
+  name: string;
+  baseUrl: string;
+  wireApi: WireApi;
+  headers: string;
+  models: string;
+  /** The custom provider being edited, or null when adding. */
+  editing: string | null;
+}
+
 export interface ViewContext {
   /** The saved snapshot with the user's pending edits on top. */
   snapshot: SettingsSnapshot;
@@ -46,6 +57,8 @@ export interface ViewContext {
   skillName: string;
   /** The MCP server (or `skill:<path>`) whose Remove button is waiting for a second click. */
   confirmingRemoval: string | null;
+  /** The add/edit provider form, when open. */
+  providerForm: ProviderForm | null;
   /** The provider whose key form is open, and the reason its last key was refused. */
   keyForm: { providerId: string; error: string | null } | null;
   /** The open tab inside Plugins. Search still covers every tab. */

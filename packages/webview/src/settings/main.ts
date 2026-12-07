@@ -19,6 +19,7 @@ import {
   type SettingsWebviewMessage,
   type StringSettingKey,
 } from "@ditfa-ide/contract/settings";
+import { customProviderProblem, SAVED_HEADER_VALUE, type CustomProviderInput } from "@ditfa-ide/contract/customProvider";
 import { icons } from "@ditfa-ide/webview/icons";
 import { escapeHtml } from "@ditfa-ide/webview/markdown";
 import { markSvg } from "@ditfa-ide/webview/mark";
@@ -28,7 +29,15 @@ import { parseModelValue } from "./models";
 import { PRICES_FIELD, readPriceForm } from "./preferences";
 import { isSectionId, renderNav, renderResults, renderSection, searchRows } from "./sections";
 import { MCP_PRESETS } from "./tools";
-import { PLUGINS_TABS, isPluginsTab, type McpForm, type PluginsTab, type SectionId, type ViewContext } from "./view";
+import {
+  PLUGINS_TABS,
+  isPluginsTab,
+  type McpForm,
+  type PluginsTab,
+  type ProviderForm,
+  type SectionId,
+  type ViewContext,
+} from "./view";
 
 /**
  * The Settings & Profile panel.
@@ -56,6 +65,10 @@ let confirmingRemoval: string | null = null;
 let keyForm: { providerId: string; error: string | null } | null = null;
 let keyDraft = "";
 let mcpForm: McpForm = { name: "", transport: "stdio", target: "", editing: null };
+let providerForm: ProviderForm | null = null;
+/** The key typed into the provider form; like `keyDraft`, only the input ever holds it. */
+let providerKeyDraft = "";
+const PROVIDER_FIELDS = ["name", "baseUrl", "key", "headers", "models"] as const;
 let skillName = "";
 let pluginsTab: PluginsTab = "connectors";
 let announceTimer = 0;
@@ -145,6 +158,9 @@ function settle(key: string): void {
   if (key === "createSkill" && succeeded) {
     skillName = "";
   }
+  if (key.startsWith("saveCustomProvider") && succeeded) {
+    closeProviderForm();
+  }
 }
 
 function effective(): SettingsSnapshot | null {
@@ -162,6 +178,7 @@ function viewContext(): ViewContext | null {
       skillName,
       confirmingRemoval,
       keyForm,
+      providerForm,
       pluginsTab,
       now: Date.now(),
     };
@@ -183,6 +200,10 @@ function render(): void {
   const keyInput = content.querySelector<HTMLInputElement>("input[data-key-input]");
   if (keyInput) {
     keyInput.value = keyDraft;
+  }
+  const providerKey = content.querySelector<HTMLInputElement>("input[data-provider-key]");
+  if (providerKey) {
+    providerKey.value = providerKeyDraft;
   }
   restoreFocus(focus);
 }
@@ -225,7 +246,7 @@ function rememberFocus(): FocusMemory | null {
   if (!(active instanceof HTMLElement) || !active.dataset.focus) {
     return null;
   }
-  const text = active instanceof HTMLInputElement && active.type === "text";
+  const text = (active instanceof HTMLInputElement && active.type === "text") || active instanceof HTMLTextAreaElement;
   return {
     id: active.dataset.focus,
     start: text ? active.selectionStart : null,
@@ -239,7 +260,7 @@ function restoreFocus(memory: FocusMemory | null): void {
   }
   const next = root.querySelector<HTMLElement>(`[data-focus="${CSS.escape(memory.id)}"]`);
   next?.focus({ preventScroll: true });
-  if (next instanceof HTMLInputElement && next.type === "text" && memory.start !== null) {
+  if (((next instanceof HTMLInputElement && next.type === "text") || next instanceof HTMLTextAreaElement) && memory.start !== null) {
     next.setSelectionRange(memory.start, memory.end ?? memory.start);
   }
 }
@@ -356,6 +377,11 @@ function onClick(event: MouseEvent): void {
     render();
     return;
   }
+  if (name === "removeCustomProvider" && confirmingRemoval !== `provider:${actionButton.dataset.providerId}`) {
+    confirmingRemoval = `provider:${actionButton.dataset.providerId ?? ""}`;
+    render();
+    return;
+  }
   if (name === "deleteSkill" && confirmingRemoval !== `skill:${actionButton.dataset.path}`) {
     confirmingRemoval = `skill:${actionButton.dataset.path ?? ""}`;
     render();
@@ -390,7 +416,10 @@ function actionFrom(element: HTMLElement): SettingsAction | null {
     case "setProviderKey":
       return providerId ? keyToSave(providerId) : null;
     case "clearProviderKey":
+    case "removeCustomProvider":
       return providerId ? { type: action, providerId } : null;
+    case "saveCustomProvider":
+      return providerToSave();
     case "openLink": {
       const url = element.dataset.keyUrl ? keyPageUrl(element.dataset.keyUrl) : linkUrl(link);
       return url ? { type: action, url } : null;
@@ -468,6 +497,30 @@ function formAction(name: string, element: HTMLElement): boolean {
     }
     return true;
   }
+  if (name === "openProviderForm") {
+    openProviderForm({ name: "", baseUrl: "", wireApi: "chat", headers: "", models: "", editing: null });
+    return true;
+  }
+  if (name === "editCustomProvider") {
+    const provider = snapshot?.providers.find((item) => item.kind === "custom" && item.id === element.dataset.providerId);
+    if (provider) {
+      openProviderForm({
+        name: provider.name,
+        baseUrl: provider.baseUrl ?? "",
+        wireApi: provider.wireApi ?? "chat",
+        // Saved values never come back to the panel; leaving `(saved)` keeps them.
+        headers: (provider.headerNames ?? []).map((header) => `${header}: ${SAVED_HEADER_VALUE}`).join("\n"),
+        models: (provider.modelIds ?? []).join(", "),
+        editing: provider.id,
+      });
+    }
+    return true;
+  }
+  if (name === "cancelProviderForm") {
+    closeProviderForm();
+    render();
+    return true;
+  }
   if (name === "cancelMcpEdit") {
     mcpForm = { name: "", transport: mcpForm.transport, target: "", editing: null };
     errors.delete("mcp-name");
@@ -492,6 +545,50 @@ function serverToAdd(): SettingsAction | null {
   }
   const action = { type: "addMcpServer", name: mcpForm.name.trim(), transport: mcpForm.transport, target: mcpForm.target.trim() } as const;
   return editing ? { ...action, replace: true } : action;
+}
+
+function openProviderForm(form: ProviderForm): void {
+  providerForm = form;
+  providerKeyDraft = "";
+  for (const field of PROVIDER_FIELDS) errors.delete(`provider-${field}`);
+  render();
+  focusField("provider-name");
+}
+
+function closeProviderForm(): void {
+  providerForm = null;
+  providerKeyDraft = "";
+  for (const field of PROVIDER_FIELDS) errors.delete(`provider-${field}`);
+}
+
+/** The provider form, checked here first so a problem shows next to its field. */
+function providerToSave(): SettingsAction | null {
+  if (!providerForm) {
+    return null;
+  }
+  for (const field of PROVIDER_FIELDS) errors.delete(`provider-${field}`);
+  const editing = providerForm.editing;
+  const custom = snapshot?.providers.filter((provider) => provider.kind === "custom") ?? [];
+  const input: CustomProviderInput = {
+    name: providerForm.name,
+    baseUrl: providerForm.baseUrl,
+    wireApi: providerForm.wireApi,
+    key: providerKeyDraft.trim(),
+    headers: providerForm.headers,
+    models: providerForm.models,
+  };
+  const problem = customProviderProblem(
+    input,
+    custom.filter((provider) => provider.id !== editing).map((provider) => provider.name),
+    custom.find((provider) => provider.id === editing)?.headerNames ?? [],
+  );
+  if (problem) {
+    errors.set(`provider-${problem.field}`, problem.message);
+    render();
+    focusField(problem.field === "baseUrl" ? "provider-url" : `provider-${problem.field}`);
+    return null;
+  }
+  return editing ? { type: "saveCustomProvider", provider: input, providerId: editing } : { type: "saveCustomProvider", provider: input };
 }
 
 function skillToCreate(): SettingsAction | null {
@@ -520,6 +617,10 @@ function onChange(event: Event): void {
   }
   if (target instanceof HTMLInputElement && target.dataset.participant !== undefined) {
     toggleParticipant(target.dataset.participant, target.checked);
+    return;
+  }
+  if (target instanceof HTMLSelectElement && target.dataset.providerField === "wireApi") {
+    if (providerForm) providerForm = { ...providerForm, wireApi: target.value === "responses" ? "responses" : "chat" };
     return;
   }
   if (target instanceof HTMLSelectElement && target.dataset.mcpField === "transport") {
@@ -633,6 +734,17 @@ function addPrice(): void {
 
 function onInput(event: Event): void {
   const target = event.target;
+  if (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) {
+    const field = target.dataset.providerField;
+    if (providerForm && (field === "name" || field === "baseUrl" || field === "headers" || field === "models")) {
+      providerForm = { ...providerForm, [field]: target.value };
+      return;
+    }
+    if (target.dataset.providerKey !== undefined) {
+      providerKeyDraft = target.value;
+      return;
+    }
+  }
   if (!(target instanceof HTMLInputElement) || target === search) {
     return;
   }
@@ -702,6 +814,13 @@ function onKeydown(event: KeyboardEvent): void {
     } else if (target.dataset.skillName !== undefined) {
       event.preventDefault();
       const action = skillToCreate();
+      if (action) {
+        dispatch(action);
+        render();
+      }
+    } else if (target.dataset.providerField || target.dataset.providerKey !== undefined) {
+      event.preventDefault();
+      const action = providerToSave();
       if (action) {
         dispatch(action);
         render();

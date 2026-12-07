@@ -15,6 +15,15 @@ export function modeNote(mode: ChatMode): string | null {
         "a first line `# <title>`, the goal, the files involved, numbered steps small enough to review, and risks or open questions.",
         "Do not change any files: this turn is read-only. The user can save the plan or ask you to carry it out.",
       ].join(" ");
+    case "auto":
+      return [
+        "Mode: Auto. Choose how to work from the request.",
+        "A question, an explanation or a one-step change: answer or make the change directly.",
+        "Work with several steps: read what you need first, then set out the steps with update_plan, carry them out in order,",
+        "keep the list current as you learn, and check the result (build, type check, tests) before you finish.",
+        "A large or ambiguous change, or one with a real choice to make: share the short plan and the choice before editing many files.",
+        "End with what changed and anything left to do.",
+      ].join(" ");
     case "agent":
       return null;
   }

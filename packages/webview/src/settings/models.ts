@@ -172,12 +172,139 @@ export function modelGroups(ctx: ViewContext): Group[] {
     {
       title: "API keys and local servers",
       note: "Keys are kept in your system keychain. This page never shows more than their last characters.",
-      rows: ctx.snapshot.providers.map((provider, index) =>
-        provider.kind === "local" ? localRow(ctx, provider, index) : keyRow(ctx, provider, index),
+      rows: ctx.snapshot.providers.flatMap((provider, index) =>
+        provider.kind === "local" ? [localRow(ctx, provider, index)] : provider.kind === "apiKey" ? [keyRow(ctx, provider, index)] : [],
       ),
     },
+    customGroup(ctx),
   ];
 }
+
+/** Providers the user added: any service with an OpenAI-compatible API, and the form that adds one. */
+function customGroup(ctx: ViewContext): Group {
+  const custom = ctx.snapshot.providers.filter((provider) => provider.kind === "custom");
+  const form = ctx.providerForm;
+  const rows = custom
+    .filter((provider) => provider.id !== form?.editing)
+    .map((provider) => customRow(ctx, provider));
+  if (form) {
+    rows.push(providerFormRow(ctx, form));
+  } else {
+    const id = "provider-add";
+    rows.push({
+      id,
+      html: row(
+        { id, label: "Add a provider", description: "Connect any model service or gateway that speaks the OpenAI API." },
+        button("Add a provider", data({ action: "openProviderForm" }), { icon: icons.plus, focus: `${id}-open` }),
+      ),
+      search: `add custom provider other openai compatible gateway base url endpoint ${PROVIDER_SEARCH}`,
+    });
+  }
+  return {
+    title: "Other providers",
+    note: "Chat Completions or Responses API services, hosted or on your network. Their keys stay in your system keychain.",
+    rows,
+  };
+}
+
+const PROVIDER_SEARCH = "self-hosted vllm azure groq together mistral xai fireworks company proxy";
+const WIRE_LABELS = { chat: "Chat Completions", responses: "Responses" } as const;
+
+function customRow(ctx: ViewContext, provider: SettingsProvider): Row {
+  const id = `custom-${provider.id}`;
+  const key = provider.hasKey ? `Key saved${provider.keyHint ? ` (${provider.keyHint})` : ""}` : "No key";
+  const headers = provider.headerNames?.length ? ` · ${provider.headerNames.length} header${provider.headerNames.length === 1 ? "" : "s"}` : "";
+  const description = `${provider.baseUrl ?? ""} · ${WIRE_LABELS[provider.wireApi ?? "chat"]} · ${key}${headers}`;
+  const confirming = ctx.confirmingRemoval === `provider:${provider.id}`;
+  const controls =
+    button("Edit", data({ action: "editCustomProvider", "provider-id": provider.id }), {
+      variant: "ghost",
+      icon: settingsIcons.edit,
+      focus: `${id}-edit`,
+      label: `Edit ${provider.name}`,
+    }) +
+    (provider.hasKey
+      ? button("Remove key", data({ action: "clearProviderKey", "provider-id": provider.id }), {
+          variant: "ghost",
+          focus: `${id}-forget`,
+          busy: ctx.busy.has(actionKey({ type: "clearProviderKey", providerId: provider.id })),
+          label: `Remove the ${provider.name} key`,
+        })
+      : "") +
+    button(confirming ? "Confirm" : "Remove", data({ action: "removeCustomProvider", "provider-id": provider.id }), {
+      variant: confirming ? "danger" : "ghost",
+      icon: icons.trash,
+      focus: `${id}-remove`,
+      busy: ctx.busy.has(actionKey({ type: "removeCustomProvider", providerId: provider.id })),
+      label: confirming ? `Confirm removing ${provider.name}` : `Remove ${provider.name}`,
+    });
+  return {
+    id,
+    html: row({ id, label: provider.name, description }, controls, { badge: dot(provider.status === "ready" ? "ok" : "muted") }),
+    search: `${provider.name} ${provider.id} ${provider.baseUrl ?? ""} custom provider ${(provider.modelIds ?? []).join(" ")}`,
+  };
+}
+
+/** Adds or edits a custom provider. The key field is filled in by `main.ts` after rendering, never in markup. */
+function providerFormRow(ctx: ViewContext, form: NonNullable<ViewContext["providerForm"]>): Row {
+  const editing = form.editing ? ctx.snapshot.providers.find((provider) => provider.id === form.editing) : undefined;
+  const error = (field: string) => {
+    const message = ctx.errors.get(`provider-${field}`);
+    return message ? `<div class="row-error" id="provider-${field}-error">${icons.warn}<span>${esc(message)}</span></div>` : "";
+  };
+  const invalid = (field: string) =>
+    ctx.errors.has(`provider-${field}`) ? ` aria-invalid="true" aria-describedby="provider-${field}-error"` : "";
+  const busy = ctx.busy.has(actionKey(form.editing ? { type: "saveCustomProvider", providerId: form.editing, provider: EMPTY_INPUT } : { type: "saveCustomProvider", provider: EMPTY_INPUT }));
+  const keyPlaceholder = editing?.hasKey
+    ? `Leave empty to keep the saved key${editing.keyHint ? ` (${editing.keyHint})` : ""}`
+    : "Optional: sent as Authorization: Bearer";
+  const option = (value: "chat" | "responses", label: string) =>
+    `<option value="${value}"${form.wireApi === value ? " selected" : ""}>${label}</option>`;
+  const html =
+    `<div class="card form">` +
+    `<div class="form-grid">` +
+    `<label class="form-field"><span class="form-label">Name</span>` +
+    `<input type="text" class="input" placeholder="e.g. Team gateway" spellcheck="false" autocomplete="off" maxlength="40" value="${esc(form.name)}"` +
+    `${data({ "provider-field": "name", focus: "provider-name" })}${invalid("name")} />${error("name")}</label>` +
+    `<label class="form-field"><span class="form-label">API format</span>` +
+    `<select class="select"${data({ "provider-field": "wireApi", focus: "provider-wire" })}>` +
+    option("chat", "Chat Completions (/chat/completions)") +
+    option("responses", "Responses (/responses)") +
+    `</select></label>` +
+    `<label class="form-field wide"><span class="form-label">Base URL</span>` +
+    `<input type="text" class="input mono" placeholder="https://api.example.com/v1" spellcheck="false" autocomplete="off" value="${esc(form.baseUrl)}"` +
+    `${data({ "provider-field": "baseUrl", focus: "provider-url" })}${invalid("baseUrl")} />${error("baseUrl")}</label>` +
+    `<label class="form-field wide"><span class="form-label">API key</span>` +
+    `<input type="password" class="input mono" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="${esc(keyPlaceholder)}"` +
+    `${data({ "provider-key": "", focus: "provider-key" })}${invalid("key")} />${error("key")}</label>` +
+    `<label class="form-field wide"><span class="form-label">Extra headers (optional)</span>` +
+    `<textarea class="input mono" rows="2" spellcheck="false" autocomplete="off" placeholder="X-Team: platform"` +
+    `${data({ "provider-field": "headers", focus: "provider-headers" })}${invalid("headers")}>${esc(form.headers)}</textarea>${error("headers")}</label>` +
+    `<label class="form-field wide"><span class="form-label">Models (optional)</span>` +
+    `<textarea class="input mono" rows="2" spellcheck="false" autocomplete="off" placeholder="model-a, model-b"` +
+    `${data({ "provider-field": "models", focus: "provider-models" })}${invalid("models")}>${esc(form.models)}</textarea>${error("models")}</label>` +
+    `</div>` +
+    `<div class="row-desc">Works with services that speak the OpenAI Chat Completions or Responses API. Anthropic- and Gemini-style ` +
+    `APIs are not supported; most of those services also offer an OpenAI-compatible endpoint. Models are read from ` +
+    `<code>/models</code>; list them here if the service has none. Header values are kept in your keychain.</div>` +
+    `<div class="form-foot"><span class="form-hint">Use https://, or http:// for this machine or your local network.</span><span class="form-actions">` +
+    button("Cancel", data({ action: "cancelProviderForm" }), { variant: "ghost", focus: "provider-cancel" }) +
+    button(form.editing ? "Save" : "Add provider", data({ action: "saveCustomProvider" }), {
+      variant: "primary",
+      icon: form.editing ? settingsIcons.check : icons.plus,
+      focus: "provider-save",
+      busy,
+    }) +
+    `</span></div></div>`;
+  return {
+    id: "provider-form",
+    block: true,
+    html,
+    search: `add custom provider other openai compatible gateway base url endpoint headers ${PROVIDER_SEARCH}`,
+  };
+}
+
+const EMPTY_INPUT = { name: "", baseUrl: "", wireApi: "chat", key: "", headers: "", models: "" } as const;
 
 const SOURCES: readonly { source: ModelSource; title: string }[] = [
   { source: "subscription", title: "Included with your plan" },

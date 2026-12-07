@@ -489,9 +489,24 @@ export class RoundTableService implements vscode.Disposable {
     };
   }
 
+  /**
+   * One plain call to a listed model, outside any table: the advisor uses it. `ref` is `provider:model` from
+   * `options()`, so only models the table can reach are called.
+   */
+  async consult(ref: string, system: string, messages: { role: "user"; content: string }[], signal: AbortSignal): Promise<string> {
+    let { options } = await this.options(false);
+    if (!options.some((option) => option.ref === ref)) ({ options } = await this.options(true));
+    const option = options.find((candidate) => candidate.ref === ref);
+    if (!option) throw new Error("The advisor model is not reachable now. Pick another one with /advisor.");
+    const id = ref.slice(option.provider.length + 1);
+    const endpoint = await this.endpointFor({ provider: option.provider, id });
+    const result = await streamChat(endpoint, { messages: [{ role: "system", content: system }, ...messages], maxTokens: 4000 }, signal, () => undefined);
+    return result.text.trim();
+  }
+
   /** One model call, against the provider the participant sits for. */
   private async call(participant: Participant, request: RunRequest, signal: AbortSignal, onDelta: (text: string) => void) {
-    const endpoint = await this.endpointFor(participant);
+    const endpoint = await this.endpointFor(participant.model);
     return streamChat(
       endpoint,
       {
@@ -505,8 +520,8 @@ export class RoundTableService implements vscode.Disposable {
     );
   }
 
-  private async endpointFor(participant: Participant): Promise<LlmEndpoint> {
-    const { provider, id } = participant.model;
+  private async endpointFor(model: { provider: string; id: string }): Promise<LlmEndpoint> {
+    const { provider, id } = model;
     if (provider === "ditfa") {
       return { kind: "openai-compatible", baseUrl: DITFA_MODELS_URL, apiKey: (await this.deps.keys.get(DITFA_ENGINE_ENV)) ?? null, model: id };
     }

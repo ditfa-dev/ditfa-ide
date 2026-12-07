@@ -53,6 +53,48 @@ function expectInert(html: string, where: string): void {
   expect(html, where).not.toContain('onmouseover="alert');
 }
 
+describe("custom providers", () => {
+  const custom = {
+    id: "custom-gw",
+    name: HOSTILE,
+    kind: "custom" as const,
+    hasKey: true,
+    keyHint: "…abcd",
+    baseUrl: HOSTILE,
+    status: "ready" as const,
+    wireApi: "chat" as const,
+    headerNames: [HOSTILE],
+    modelIds: [HOSTILE],
+  };
+
+  it("lists them with edit and remove, and offers the add form", () => {
+    const html = renderSection(context(snapshot({ providers: [...snapshot().providers, custom] })), "models");
+    expectInert(html, "models");
+    expect(html).toContain('data-action="editCustomProvider"');
+    expect(html).toContain('data-action="removeCustomProvider"');
+    expect(html).toContain('data-action="openProviderForm"');
+    expect(html).toContain("Key saved (…abcd)");
+  });
+
+  it("renders the form without ever putting a key in the markup", () => {
+    const form = { name: HOSTILE, baseUrl: HOSTILE, wireApi: "responses" as const, headers: HOSTILE, models: HOSTILE, editing: "custom-gw" };
+    const ctx = context(snapshot({ providers: [custom] }), {
+      providerForm: form,
+      errors: new Map([["provider-baseUrl", HOSTILE]]),
+    });
+    const html = renderSection(ctx, "models");
+    expectInert(html, "form");
+    expect(html).toContain('data-provider-key=""');
+    expect(html).toContain('value="responses" selected');
+    expect(html).toContain("Leave empty to keep the saved key (…abcd)");
+    expect(html).toContain('aria-invalid="true" aria-describedby="provider-baseUrl-error"');
+    expect(html).not.toContain('data-action="openProviderForm"');
+    // The provider being edited is the form, not also a row.
+    expect(html).not.toContain('data-action="editCustomProvider"');
+    expect(html).toContain("Anthropic- and Gemini-style");
+  });
+});
+
 describe("rendering", () => {
   it("escapes everything from the snapshot and from what the user typed, in every section", () => {
     const ctx = context(hostile(), {

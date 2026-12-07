@@ -26,7 +26,7 @@ import type {
   VoiceView,
   WebviewMessage,
 } from "@ditfa-ide/contract";
-import { motionProblem } from "@ditfa-ide/contract";
+import { modeWrites, motionProblem } from "@ditfa-ide/contract";
 import { MAX_ROUNDTABLE_PARTICIPANTS } from "@ditfa-ide/contract/settings";
 import { brandForModel, brandSvg, modelBadge, providerBadge } from "./brands";
 import {
@@ -40,6 +40,7 @@ import {
   renderApproval,
   renderEntry,
   renderPlanList,
+  spinner,
   sumChanges,
   timeAgo,
   type RenderContext,
@@ -52,6 +53,10 @@ import { markSvg } from "./mark";
 import { createVoiceIo } from "./voice";
 import { RoundTableCard, seatColor, seatInitials } from "./roundtableView";
 import { joinDictation } from "@ditfa-ide/core/voice/dictationText";
+import { QuestionCards } from "./questions";
+
+/** The context card comes up on its own at this share of the window: about 400K-425K of a 475K-500K window. */
+const COMPACT_NUDGE_PERCENT = 85;
 
 declare function acquireVsCodeApi(): {
   postMessage(message: WebviewMessage): void;
@@ -79,6 +84,7 @@ type Popover =
       tabs: ProviderTab[];
     }
   | { kind: "attach" }
+  | { kind: "advisor"; options: RoundTableOption[] | null; error: string | null }
   | {
       kind: "roundtable";
       options: RoundTableOption[] | null;
@@ -97,6 +103,7 @@ type Popover =
     };
 
 const CHAT_MODES: { id: ChatMode; label: string; detail: string; icon: string }[] = [
+  { id: "auto", label: "Auto", detail: "Decides for each message: answers, or plans the work, does it and checks it.", icon: icons.sparkles },
   { id: "chat", label: "Chat", detail: "Answers and explains. Read-only.", icon: icons.chat },
   { id: "plan", label: "Plan", detail: "Explores and writes a plan you can save or carry out. Read-only.", icon: icons.plan },
   { id: "agent", label: "Agent", detail: "Does the work: edits files and runs commands.", icon: icons.agent },
@@ -134,7 +141,7 @@ const state: SessionState = {
     providerLabel: null,
     model: null,
     reasoningEffort: null,
-    chatMode: "agent",
+    chatMode: "auto",
     permission: "auto",
     accountLabel: null,
     planLabel: null,
@@ -164,6 +171,8 @@ const state: SessionState = {
       dictationBackend: null,
       local: { state: "missing", model: null, step: null, percent: null, error: null, canInstall: false, installHint: null, recorderProblem: null },
     },
+    advisor: null,
+    advisorAvailable: true,
   },
   entries: [],
   plan: [],
@@ -248,12 +257,21 @@ root.innerHTML = `
     <div class="approvals" id="approvals"></div>
     <div class="sr-only" id="announcer" role="status" aria-live="polite" aria-atomic="true"></div>
   </main>
+  <div class="panel-drop" id="panel-drop" aria-hidden="true">
+    <div class="panel-drop-card">
+      <span class="panel-drop-icon">${icons.upload}</span>
+      <strong>Drop to attach</strong>
+      <span>Images go to the model as pictures; other files are attached by path.</span>
+      <small>From the Explorer or an editor tab, hold Shift while you drop.</small>
+    </div>
+  </div>
   <button class="jump" id="jump" type="button" hidden>${icons.chevron}<span>Latest</span></button>
   <footer class="footer" id="footer">
     <div class="popover" id="popover" hidden></div>
     <div class="changes" id="changes" hidden></div>
     <div class="banner" id="banner" hidden></div>
     <div class="queue" id="queue" hidden></div>
+    <div class="questions" id="questions" hidden></div>
     <div class="context-card" id="context-card" role="dialog" aria-label="Context" hidden></div>
     <div class="composer" id="composer-box">
       <div class="drop-hint" aria-hidden="true">${icons.eyeSmall}<span>Drop images or files to attach</span><small>From the Explorer or an editor tab, hold Shift while you drop</small></div>
@@ -262,9 +280,7 @@ root.innerHTML = `
       <div class="voice-bar" id="voice-bar" hidden></div>
       <div class="toolbar" id="toolbar">
         <button class="tool icon-only" id="attach" type="button" aria-label="Add files, commands and tools" aria-haspopup="menu">${icons.sliders}</button>
-        <button class="tool mode" id="mode-button" type="button" aria-haspopup="menu"></button>
         <span class="spacer"></span>
-        <button class="ring" id="ring" type="button" hidden></button>
         <button class="tool model" id="model-button" type="button" aria-haspopup="menu"></button>
         <button class="tool icon-only" id="dictate" type="button" aria-label="Dictate">${icons.mic}</button>
         <button class="round send" id="send" type="button" title="Send">${icons.send}</button>
@@ -284,6 +300,9 @@ const voiceIo = createVoiceIo({
 });
 const scroll = document.getElementById("scroll") as HTMLElement;
 const transcript = document.getElementById("transcript") as HTMLElement;
+const questionCards = new QuestionCards(document.getElementById("questions") as HTMLElement, (answer) =>
+  vscode.postMessage({ type: "approval", answer }),
+);
 
 composer.value = saved.text;
 autoGrow();
@@ -348,6 +367,8 @@ function handleMessage(message: HostMessage): void {
     case "tokenUsage":
       state.tokenUsage = message.usage;
       renderToolbar();
+      if (contextCard) renderContextCard();
+      maybeNudgeContext();
       break;
     case "activityMeta":
       state.activityMeta = message.meta;
@@ -468,6 +489,16 @@ function handleMessage(message: HostMessage): void {
       break;
     case "chime":
       voiceIo.chime();
+      break;
+    case "advisorOptions":
+      if (popover?.kind === "advisor") {
+        popover.options = message.options;
+        popover.error = message.error;
+        renderPopover();
+      }
+      break;
+    case "openAdvisor":
+      openAdvisor();
       break;
     case "roundTableOptions":
       if (popover?.kind === "roundtable") {
@@ -852,12 +883,25 @@ function renderContext(): RenderContext {
     turnActive: state.turnActive,
     editing,
     turnCard,
+    rewindAsk,
+    infoOpen,
     readAloud: {
       available: state.header.voice.conversation,
       entryId: reading?.entryId ?? null,
       status: reading?.status ?? null,
     },
   };
+}
+
+/** The Done card asking to go back (its turn id), and the answers whose time details are open. */
+let rewindAsk: string | null = null;
+const infoOpen = new Set<string>();
+
+/** Re-renders the turn card of `turnId` (and the previously asking one). */
+function rerenderTurnCards(...turnIds: (string | null)[]): void {
+  for (const entry of entriesById.values()) {
+    if (entry.kind === "turnStats" && entry.turnId && turnIds.includes(entry.turnId)) rerenderEntry(entry.id);
+  }
 }
 
 /** Read aloud: the answer being read, how many of its pieces are queued to play, and whether all were sent. */
@@ -1418,8 +1462,17 @@ function renderChanges(): void {
 
 function renderApprovals(): void {
   const host = document.getElementById("approvals") as HTMLElement;
-  host.innerHTML = state.approvals.map(renderApproval).join("");
-  if (state.approvals.length > 0) {
+  const cards = state.approvals.filter((request) => request.kind !== "questions");
+  host.innerHTML = cards.map(renderApproval).join("");
+  const asked = state.approvals.some((request) => request.kind === "questions");
+  questionCards.render(state.approvals);
+  if (asked && !cards.length) {
+    // The question card sits above the message box; the first option is one key away.
+    if (document.activeElement !== composer || composer.value.length === 0) {
+      document.querySelector<HTMLButtonElement>("#questions .q-option, #questions [data-q-next]")?.focus();
+    }
+  }
+  if (cards.length > 0) {
     scrollToBottom();
     // With the composer idle, Enter answers the card.
     if (document.activeElement !== composer || composer.value.length === 0) {
@@ -1492,14 +1545,6 @@ function renderToolbar(): void {
   hint.hidden = !(state.turnActive && typed);
   hint.innerHTML = `<kbd>Enter</kbd> queues it for after this turn · <kbd>${isMac() ? "⌘" : "Ctrl"}</kbd>+<kbd>Enter</kbd> adds it to the turn now`;
 
-  const mode = CHAT_MODES.find((item) => item.id === header.chatMode) ?? CHAT_MODES[2];
-  const permission = PERMISSIONS.find((item) => item.id === header.permission) ?? PERMISSIONS[1];
-  const modeButton = document.getElementById("mode-button") as HTMLButtonElement;
-  const agent = header.chatMode === "agent";
-  modeButton.innerHTML = `${mode?.icon ?? ""}<span>${mode?.label ?? ""}</span>${agent && permission ? `<span class="mode-permission">${escapeHtml(permission.label)}</span>` : ""}${icons.chevron}`;
-  modeButton.title = agent && permission ? `${mode?.detail ?? ""} ${permission.detail}` : (mode?.detail ?? "");
-  modeButton.classList.toggle("danger", agent && header.permission === "full");
-
   const caps = header.modelCapabilities;
   const dictate = document.getElementById("dictate") as HTMLButtonElement;
   dictate.classList.toggle("unavailable", !header.voice.dictation);
@@ -1516,26 +1561,25 @@ function renderToolbar(): void {
   model.innerHTML = `${header.model ? modelBadge(header.model, header.modelLabel ?? name, header.provider, "tiny") : ""}<span class="model-name">${escapeHtml(name)}${reasoning}</span>${icons.updown}`;
   model.title = `${name}${header.providerLabel && header.providerLabel !== name ? ` (${header.providerLabel})` : ""}: change model`;
 
-  const ring = document.getElementById("ring") as HTMLButtonElement;
+  // Mode, permission and context live in the sliders menu; its button says when one needs a look.
+  const attach = document.getElementById("attach") as HTMLButtonElement;
   const usage = state.tokenUsage;
-  ring.hidden = !usage || usage.percentUsed === null;
-  if (usage && usage.percentUsed !== null) {
-    const percent = usage.percentUsed;
-    // A pie inside a thin rim: a fat stroke at half the radius fills the slice from the centre out.
-    const circumference = 2 * Math.PI * 3.2;
-    ring.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" class="ring-track"/><circle cx="8" cy="8" r="3.2" class="ring-fill${percent > 85 ? " high" : ""}" stroke-dasharray="${whole(circumference * 100) / 100}" stroke-dashoffset="${whole(circumference * (1 - percent / 100) * 100) / 100}"/></svg>`;
-    ring.setAttribute("aria-label", `Context ${Math.round(percent)}% used. Show details`);
-    ring.removeAttribute("title");
-  }
-  if (ring.hidden && contextCard) {
+  const fullAccess = modeWrites(header.chatMode) && header.permission === "full";
+  attach.classList.toggle("attention", (usage?.percentUsed ?? 0) >= COMPACT_NUDGE_PERCENT);
+  attach.classList.toggle("danger", fullAccess);
+  if ((!usage || usage.percentUsed === null) && contextCard) {
     contextCard = null;
   }
   renderContextCard();
 }
 
-/** The context card above the composer: "hover" shows what is used, "confirm" asks before compacting. */
-let contextCard: "hover" | "confirm" | null = null;
-let contextCardTimer: ReturnType<typeof setTimeout> | undefined;
+/**
+ * The context card above the composer: "info" (opened from the sliders menu) shows what is used, "nudge" comes up
+ * on its own once the window is nearly full, and "confirm" asks before compacting.
+ */
+let contextCard: "info" | "nudge" | "confirm" | null = null;
+/** Conversations whose "nearly full" card has been shown, so it comes up once each. */
+const contextNudged = new Set<string>();
 
 function renderContextCard(): void {
   const card = document.getElementById("context-card") as HTMLElement;
@@ -1550,6 +1594,7 @@ function renderContextCard(): void {
   const left = Math.max(0, size - usage.used);
   const level = percent > 85 ? " high" : percent > 60 ? " mid" : "";
   const busy = state.turnActive;
+  const full = percent >= COMPACT_NUDGE_PERCENT;
   const actions =
     contextCard === "confirm"
       ? `<div class="context-confirm">
@@ -1560,11 +1605,21 @@ function renderContextCard(): void {
           </div>
           ${busy ? `<small class="context-note">Wait for the current reply to finish.</small>` : ""}
         </div>`
-      : `<div class="context-foot"><span>${percent > 85 ? "Almost full. Compact soon to keep going." : "Ditfa compacts on its own when it fills up."}</span><button class="link" type="button" data-compact-ask>Compact now</button></div>`;
+      : contextCard === "nudge"
+        ? `<div class="context-confirm">
+            <span>This conversation is nearly full. Compact it now to keep going smoothly; otherwise Ditfa compacts it on its own just before it fills up.</span>
+            <div class="context-actions">
+              <button class="ghost-button" type="button" data-compact-cancel>Not now</button>
+              <button class="primary small" type="button" data-compact-confirm${busy ? " disabled" : ""}>Compact now</button>
+            </div>
+            ${busy ? `<small class="context-note">You can compact once the current reply finishes.</small>` : ""}
+          </div>`
+        : `<div class="context-foot"><span>${full ? "Almost full. Compact soon to keep going." : "Ditfa compacts on its own when it fills up. You can also type /compact."}</span><button class="link" type="button" data-compact-ask>Compact now</button></div>`;
   card.innerHTML = `
     <div class="context-head">
       <span class="context-title">Context</span>
       <span class="context-percent${level}">${Math.round(percent)}% used</span>
+      <button class="icon-button context-close" type="button" data-compact-cancel aria-label="Close">${icons.close}</button>
     </div>
     <div class="context-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(percent)}"><span class="context-bar-fill${level}" style="width:${whole(percent * 10) / 10}%"></span></div>
     <div class="context-stats">
@@ -1576,20 +1631,18 @@ function renderContextCard(): void {
   card.hidden = false;
 }
 
-function showContextCard(mode: "hover" | "confirm" | null): void {
-  clearTimeout(contextCardTimer);
-  if (contextCard === "confirm" && mode === "hover") {
-    return;
-  }
+function showContextCard(mode: "info" | "nudge" | "confirm" | null): void {
   contextCard = mode;
   renderContextCard();
 }
 
-function hideContextHoverSoon(): void {
-  clearTimeout(contextCardTimer);
-  if (contextCard === "hover") {
-    contextCardTimer = setTimeout(() => showContextCard(null), 220);
-  }
+/** Once per conversation, the card comes up by itself when the window is nearly full. */
+function maybeNudgeContext(): void {
+  const usage = state.tokenUsage;
+  const key = state.header.threadId ?? "";
+  if (!usage || usage.percentUsed === null || usage.percentUsed < COMPACT_NUDGE_PERCENT || contextNudged.has(key)) return;
+  contextNudged.add(key);
+  if (contextCard !== "confirm") showContextCard("nudge");
 }
 
 /** The name the composer shows: the catalog's label; an opaque id (a UUID) is never shown as a name. */
@@ -1607,7 +1660,7 @@ const OPAQUE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 
 function modeMenuRows(): ModeRow[] {
   const rows: ModeRow[] = CHAT_MODES.map((mode) => ({ kind: "mode", id: mode.id }));
-  if (state.header.chatMode === "agent" && state.header.workspaceOpen) {
+  if (modeWrites(state.header.chatMode) && state.header.workspaceOpen) {
     rows.push(...PERMISSIONS.map((level): ModeRow => ({ kind: "permission", id: level.id })));
   }
   return rows;
@@ -1759,7 +1812,7 @@ function providerSetup(tab: ProviderTab): string {
     return `<div class="provider-setup-body">${localHelp({ id: tab.id, label: tab.label, detail: "", kind: "local", ready: false })}</div>`;
   }
   if (tab.kind === "custom") {
-    return `<div class="provider-setup-body"><p class="gate-form-note">${escapeHtml(tab.label)} is set up in your Ditfa config but does not answer.</p></div>`;
+    return `<div class="provider-setup-body"><p class="gate-form-note">${escapeHtml(tab.label)} is not ready. Check its URL and key under Keys, models and providers.</p></div>`;
   }
   return `<div class="provider-setup-body">
     <p class="setup-title">${escapeHtml(tab.label)}</p>
@@ -1772,6 +1825,45 @@ function providerSetup(tab: ProviderTab): string {
       ...(tab.keyUrl ? { link: tab.keyUrl } : KEY_PAGES[tab.id] ? { link: KEY_PAGES[tab.id] } : {}),
     })}
   </div>`;
+}
+
+/** The sliders menu's status rows: mode and permission, context, advisor. Each opens its own panel. */
+function statusRows(): string {
+  const header = state.header;
+  const mode = CHAT_MODES.find((item) => item.id === header.chatMode) ?? CHAT_MODES[0];
+  const permission = PERMISSIONS.find((item) => item.id === header.permission);
+  const writes = modeWrites(header.chatMode);
+  const row = (id: string, icon: string, label: string, value: string, extra = "", tone = "") =>
+    `<button class="pop-row attach-row status-row${tone}" type="button" role="menuitem" data-attach-item="${id}">
+      <span class="pop-icon">${icon}</span>
+      <span class="pop-text"><span>${escapeHtml(label)}</span>${extra}</span>
+      <span class="status-value">${value}</span>${icons.chevron}
+    </button>`;
+  const modeValue = `${escapeHtml(mode?.label ?? "")}${writes && permission ? `<span class="status-sep">·</span>${escapeHtml(permission.label)}` : ""}`;
+  const usage = state.tokenUsage;
+  const percent = usage?.percentUsed ?? null;
+  const contextRow =
+    usage && percent !== null
+      ? row(
+          "context",
+          icons.gauge,
+          "Context",
+          `${Math.round(percent)}%`,
+          `<small>${formatTokens(Math.max(0, (usage.contextWindow ?? 0) - usage.used))} left of ${formatTokens(usage.contextWindow ?? 0)}</small><span class="status-bar"><span class="${percent > 85 ? "high" : percent > 60 ? "mid" : ""}" style="width:${whole(Math.min(100, percent) * 10) / 10}%"></span></span>`,
+          percent >= COMPACT_NUDGE_PERCENT ? " warn" : "",
+        )
+      : row("context", icons.gauge, "Context", "Empty", `<small>Fills as you talk; /compact frees it</small>`);
+  const advisor = header.advisor;
+  const advisorRow = row(
+    "advisor",
+    icons.brain,
+    "Advisor",
+    advisor ? escapeHtml(advisor.label) : "Off",
+    `<small>${advisor ? "Consulted when the agent is stuck" : "A stronger model to consult when stuck"}</small>`,
+  );
+  return `${row("mode", mode?.icon ?? "", "Mode", modeValue, `<small>${escapeHtml(writes ? "How it works and what it may change" : (mode?.detail ?? ""))}</small>`, writes && header.permission === "full" ? " danger" : "")}
+    ${contextRow}
+    ${advisorRow}`;
 }
 
 /** Everything the sliders button offers, like the composer on Ditfa's web app. */
@@ -1787,6 +1879,8 @@ function attachMenu(): string {
       <button class="attach-tile" type="button" role="menuitem" data-attach-item="reference">${icons.at}<span>Reference</span></button>
     </div>
     <div class="pop-divider"></div>
+    ${statusRows()}
+    <div class="pop-divider"></div>
     ${item("selection", icons.selection, "Add the open file or selection")}
     ${caps && !caps.vision ? "" : item("image", icons.eyeSmall, "Add an image", "Paste or drop one into the box")}
     <div class="pop-divider"></div>
@@ -1794,6 +1888,45 @@ function attachMenu(): string {
     ${item("skills", icons.sparkles, "Skills and commands", "Type / to run one")}
     <div class="pop-divider"></div>
     ${item("settings", icons.gear, "Settings")}`;
+}
+
+function openAdvisor(): void {
+  popover = { kind: "advisor", options: null, error: null };
+  renderPopover();
+  vscode.postMessage({ type: "requestAdvisorOptions" });
+}
+
+/** The /advisor picker: the models the agent can consult, strongest first. */
+function advisorMenu(sheet: Extract<Popover, { kind: "advisor" }>): string {
+  const header = state.header;
+  const current = header.advisor?.ref ?? null;
+  const worker = modelDisplayName(header);
+  const intro = `<div class="advisor-head">
+      <div class="advisor-title">${icons.brain}<span>Advisor</span></div>
+      <p>A stronger model the agent consults when it is stuck, before a risky change, or to check a plan. <b>${escapeHtml(worker)}</b> still does the work. Questions only you can answer still come to you.</p>
+    </div>`;
+  if (!header.advisorAvailable) {
+    return `${intro}<div class="pop-note">This conversation started before advisors were available. Start a new conversation to use one.</div>
+      <button class="pop-row" type="button" data-new-thread><span class="pop-icon">${icons.plus}</span><span class="pop-text"><span>New conversation</span></span></button>`;
+  }
+  if (!sheet.options) return `${intro}<div class="pop-note">${spinner()} Finding the models you can use…</div>`;
+  const off = `<button class="pop-row${current ? "" : " current"}" type="button" data-advisor-ref="">
+      <span class="pop-icon">${icons.close}</span><span class="pop-text"><span>No advisor</span><small>The agent works on its own</small></span>${current ? "" : icons.check}
+    </button>`;
+  const rows = sheet.options
+    .map((option) => {
+      const chosen = option.ref === current;
+      const same = header.model && option.ref.endsWith(`:${header.model}`);
+      return `<button class="pop-row advisor-row${chosen ? " current" : ""}" type="button" data-advisor-ref="${escapeHtml(option.ref)}">
+        <span class="pop-icon">${modelBadge(option.ref.slice(option.provider.length + 1), option.label, option.provider, "tiny")}</span>
+        <span class="pop-text"><span>${escapeHtml(option.label)}${same ? ` <small class="advisor-same">same as the agent</small>` : ""}</span><small>${escapeHtml([option.providerLabel, ...option.strengths.slice(0, 2)].join(" · "))}</small></span>
+        <span class="advisor-score" title="Estimated strength"><span style="width:${whole(option.score)}%"></span></span>
+        ${chosen ? icons.check : ""}
+      </button>`;
+    })
+    .join("");
+  const empty = sheet.options.length === 0 ? `<div class="pop-note">${escapeHtml(sheet.error ?? "No models are available. Sign in or add an API key first.")}</div>` : "";
+  return `${intro}<div class="pop-heading">Strongest first</div><div class="advisor-list">${off}${rows}</div>${empty}`;
 }
 
 function renderPopover(): void {
@@ -1829,6 +1962,9 @@ function renderPopover(): void {
       break;
     case "attach":
       host.innerHTML = attachMenu();
+      break;
+    case "advisor":
+      host.innerHTML = advisorMenu(popover);
       break;
     case "files":
       host.innerHTML = popover.items
@@ -1931,30 +2067,31 @@ function wireEvents(): void {
   composer.addEventListener("keydown", onComposerKey);
   composer.addEventListener("paste", onPaste);
 
-  const box = document.getElementById("composer-box") as HTMLElement;
-  const ring = document.getElementById("ring") as HTMLElement;
-  const card = document.getElementById("context-card") as HTMLElement;
-  ring.addEventListener("mouseenter", () => showContextCard("hover"));
-  ring.addEventListener("focus", () => showContextCard("hover"));
-  ring.addEventListener("mouseleave", hideContextHoverSoon);
-  ring.addEventListener("blur", hideContextHoverSoon);
-  card.addEventListener("mouseenter", () => clearTimeout(contextCardTimer));
-  card.addEventListener("mouseleave", hideContextHoverSoon);
 
-  box.addEventListener("dragover", (event) => {
+
+  // The whole panel takes drops, not just the composer: anywhere it is dropped, it lands in the message.
+  document.addEventListener("dragover", (event) => {
+    if (!carriesFiles(event)) return;
     event.preventDefault();
     if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
   });
-  box.addEventListener("dragenter", (event) => {
+  document.addEventListener("dragenter", (event) => {
+    if (!carriesFiles(event)) return;
     event.preventDefault();
     dragDepth += 1;
     setDropping(true);
   });
-  box.addEventListener("dragleave", () => {
+  document.addEventListener("dragleave", (event) => {
+    if (!carriesFiles(event)) return;
     dragDepth = Math.max(0, dragDepth - 1);
-    if (dragDepth === 0) setDropping(false);
+    // Leaving the window (no element under the pointer) ends it whatever the count says.
+    if (dragDepth === 0 || !event.relatedTarget) setDropping(false);
   });
-  box.addEventListener("drop", onDrop);
+  document.addEventListener("drop", (event) => {
+    if (!carriesFiles(event)) return;
+    onDrop(event);
+  });
+  document.addEventListener("dragend", () => setDropping(false));
 
   // Menus and the Latest button sit above the footer, so they follow its height as the composer grows.
   const footer = document.getElementById("footer") as HTMLElement;
@@ -1974,6 +2111,7 @@ function wireEvents(): void {
 
 function onRootKey(event: KeyboardEvent): void {
   const target = event.target as HTMLElement;
+  if (questionCards.handleKey(event)) return;
   if (event.key === "Escape" && contextCard) {
     event.preventDefault();
     showContextCard(null);
@@ -2070,6 +2208,7 @@ function onRootKey(event: KeyboardEvent): void {
 
 function onInput(event: Event): void {
   const target = event.target as HTMLInputElement;
+  if (questionCards.handleInput(target, state.approvals)) return;
   if (target.matches("[data-gate-input]")) {
     // Typing only updates the draft; the gate keeps its markup until something else changes.
     gateDraft = target.value;
@@ -2220,6 +2359,13 @@ let dragDepth = 0;
 function setDropping(on: boolean): void {
   if (!on) dragDepth = 0;
   document.getElementById("composer-box")?.classList.toggle("dropping", on);
+  document.getElementById("panel-drop")?.classList.toggle("on", on);
+}
+
+/** A drag of files, images or editor resources; text dragged inside the panel is left to the browser. */
+function carriesFiles(event: DragEvent): boolean {
+  const types = [...(event.dataTransfer?.types ?? [])];
+  return types.includes("Files") || types.includes("text/uri-list") || types.includes("application/vnd.code.uri-list");
 }
 
 function flashComposerHint(text: string): void {
@@ -2262,7 +2408,7 @@ function onClick(event: MouseEvent): void {
   }
   const hit = (selector: string) => target.closest<HTMLElement>(selector);
 
-  if (!hit("#popover") && !hit("#mode-button") && !hit("#model-button") && !hit("#attach")) {
+  if (!hit("#popover") && !hit("#model-button") && !hit("#attach")) {
     closePopover();
   }
   const card = roundTables.get(hit(".entry-roundtable")?.dataset.entryId ?? "");
@@ -2271,6 +2417,10 @@ function onClick(event: MouseEvent): void {
     return;
   }
   if (onAccountOrQueueClick(hit)) {
+    return;
+  }
+  if (hit("[data-q-card]")) {
+    questionCards.handleClick(target, state.approvals);
     return;
   }
 
@@ -2300,6 +2450,11 @@ function onClick(event: MouseEvent): void {
     renderPopover();
   } else if (hit("[data-attach-item]")) {
     onAttachItem(hit("[data-attach-item]")?.dataset.attachItem ?? "");
+  } else if (hit("[data-advisor-ref]")) {
+    const ref = hit("[data-advisor-ref]")?.dataset.advisorRef ?? "";
+    vscode.postMessage({ type: "setAdvisor", ref: ref || null });
+    closePopover();
+
   } else if (hit("[data-provider-tab]")) {
     const id = hit("[data-provider-tab]")?.dataset.providerTab ?? null;
     if (popover?.kind === "models" && id) {
@@ -2310,12 +2465,6 @@ function onClick(event: MouseEvent): void {
       renderPopover();
       vscode.postMessage({ type: "requestModels", provider: id });
     }
-  } else if (hit("#mode-button")) {
-    popover =
-      popover?.kind === "modes"
-        ? null
-        : { kind: "modes", index: CHAT_MODES.findIndex((mode) => mode.id === state.header.chatMode) };
-    renderPopover();
   } else if (hit("#dictate")) {
     startVoice("dictation");
   } else if (hit("[data-voice-mode]")) {
@@ -2363,8 +2512,8 @@ function onClick(event: MouseEvent): void {
       renderPopover();
       vscode.postMessage({ type: "requestModels" });
     }
-  } else if (hit("#ring") || hit("[data-compact-ask]")) {
-    showContextCard(contextCard === "confirm" && hit("#ring") ? null : "confirm");
+  } else if (hit("[data-compact-ask]")) {
+    showContextCard("confirm");
   } else if (hit("[data-compact-confirm]")) {
     showContextCard(null);
     vscode.postMessage({ type: "slashCommand", id: "compact" });
@@ -2496,8 +2645,8 @@ function onDataClick(target: HTMLElement, hit: (selector: string) => HTMLElement
     }
   } else if (chatMode) {
     vscode.postMessage({ type: "setChatMode", mode: chatMode });
-    if (chatMode === "agent") {
-      // Stay open: the permission levels appear under Agent.
+    if (modeWrites(chatMode)) {
+      // Stay open: the permission levels appear under Auto and Agent.
       state.header.chatMode = chatMode;
       popover = { kind: "modes", index: CHAT_MODES.length + PERMISSIONS.findIndex((level) => level.id === state.header.permission) };
       renderPopover();
@@ -2555,6 +2704,26 @@ function onDataClick(target: HTMLElement, hit: (selector: string) => HTMLElement
       entryId: diffRow.dataset.diffEntry ?? "",
       path: diffRow.dataset.diffPath ?? "",
     });
+  } else if (hit("[data-rewind-ask]")) {
+    const turnId = hit("[data-rewind-ask]")?.dataset.rewindAsk ?? null;
+    const previous = rewindAsk;
+    rewindAsk = rewindAsk === turnId ? null : turnId;
+    rerenderTurnCards(previous, turnId);
+    if (rewindAsk) document.querySelector<HTMLElement>("[data-rewind-cancel]")?.focus({ preventScroll: true });
+  } else if (hit("[data-rewind-cancel]")) {
+    const previous = rewindAsk;
+    rewindAsk = null;
+    rerenderTurnCards(previous);
+  } else if (hit("[data-rewind-confirm]")) {
+    const turnId = hit("[data-rewind-confirm]")?.dataset.rewindConfirm ?? "";
+    rewindAsk = null;
+    rerenderTurnCards(turnId);
+    if (turnId) vscode.postMessage({ type: "restoreCheckpoint", turnId, confirmed: true });
+  } else if (hit("[data-info-entry]")) {
+    const id = hit("[data-info-entry]")?.dataset.infoEntry ?? "";
+    if (infoOpen.has(id)) infoOpen.delete(id);
+    else infoOpen.add(id);
+    rerenderEntry(id);
   } else if (restore) {
     vscode.postMessage({ type: "restoreCheckpoint", turnId: restore });
   } else if (review) {
@@ -2645,15 +2814,6 @@ function handleApprovalClick(node: HTMLElement, target: HTMLElement): void {
       answer({ id, kind, decision: decision as "accept" });
     }
     return;
-  }
-  const value = target.closest<HTMLElement>("[data-value]")?.dataset.value;
-  if (value !== undefined) {
-    answer({ id, kind: "userInput", value });
-    return;
-  }
-  if (target.closest("[data-freeform]")) {
-    const input = node.querySelector<HTMLInputElement>(".approval-input");
-    answer({ id, kind: "userInput", value: input?.value ?? "" });
   }
 }
 
@@ -3124,6 +3284,16 @@ function openRoundTable(): void {
 function onAttachItem(item: string): void {
   closePopover();
   switch (item) {
+    case "mode":
+      popover = { kind: "modes", index: CHAT_MODES.findIndex((mode) => mode.id === state.header.chatMode) };
+      renderPopover();
+      return;
+    case "context":
+      showContextCard(contextCard === "info" ? null : "info");
+      return;
+    case "advisor":
+      openAdvisor();
+      return;
     case "files":
       vscode.postMessage({ type: "pickFiles" });
       return;
@@ -3388,7 +3558,7 @@ function renderTableSheet(host: HTMLElement, pop: Extract<Popover, { kind: "roun
           ? `[data-rt-mode="${active.dataset.rtMode}"]`
           : null
     : null;
-  const selection = active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement ? [active.selectionStart, active.selectionEnd] : null;
+  const selection = takesSelection(active) ? [active.selectionStart, active.selectionEnd] : null;
   const scrolled = host.querySelector("#rt-options")?.scrollTop ?? 0;
   host.innerHTML = roundTableSheet(pop);
   const motion = host.querySelector<HTMLTextAreaElement>("#rt-motion");
@@ -3397,9 +3567,15 @@ function renderTableSheet(host: HTMLElement, pop: Extract<Popover, { kind: "roun
   if (options) options.scrollTop = scrolled;
   const next = focus ? host.querySelector<HTMLElement>(focus) : null;
   next?.focus({ preventScroll: true });
-  if (selection && (next instanceof HTMLTextAreaElement || next instanceof HTMLInputElement)) {
+  if (selection && takesSelection(next)) {
     next.setSelectionRange(selection[0] ?? null, selection[1] ?? null);
   }
+}
+
+/** Text fields only: a checkbox or radio throws on `setSelectionRange` (the round table's model picks are checkboxes). */
+function takesSelection(el: Element | null): el is HTMLTextAreaElement | HTMLInputElement {
+  if (el instanceof HTMLTextAreaElement) return true;
+  return el instanceof HTMLInputElement && ["text", "search", "url", "tel", "password", ""].includes(el.type);
 }
 
 function startTable(pop: Extract<Popover, { kind: "roundtable" }>): void {

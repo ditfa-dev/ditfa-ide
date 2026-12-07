@@ -816,42 +816,6 @@ button.primary:hover {
   padding: 4px 2px 0;
   min-width: 0;
 }
-.tool.mode.danger {
-  color: var(--danger);
-}
-.ring {
-  display: inline-flex;
-  width: 22px;
-  height: 22px;
-  align-items: center;
-  justify-content: center;
-}
-.ring svg {
-  width: 15px;
-  height: 15px;
-  transform: rotate(-90deg);
-}
-/* A filled gauge, not an arc: an arc of the same size reads as a spinner, and this one never moves. */
-.ring circle {
-  fill: none;
-}
-.ring-track {
-  stroke: var(--border);
-  stroke-width: 1.2;
-}
-.ring-fill {
-  stroke: var(--ditfa-blue);
-  stroke-width: 6.4;
-}
-.ring-fill.high {
-  stroke: var(--warn);
-}
-.ring:hover,
-.ring:focus-visible {
-  background: var(--hover);
-  border-radius: 50%;
-}
-
 /* The context card sits right above the composer, like a banner, so it never covers what is typed. */
 .context-card {
   display: flex;
@@ -1699,13 +1663,6 @@ button.primary.large {
   border-top: 1px solid var(--border);
   padding-top: 8px;
 }
-.mode-permission {
-  padding: 0 5px;
-  border-radius: 6px;
-  background: var(--hover);
-  font-size: 10.5px;
-}
-.tool.mode .icon:last-child,
 .tool.model .icon:last-child {
   width: 12px;
   height: 12px;
@@ -1762,8 +1719,7 @@ button.primary.large {
   gap: 8px;
   padding: 8px 8px 6px;
 }
-.toolbar.voice-on .tool,
-.toolbar.voice-on .ring {
+.toolbar.voice-on .tool {
   display: none;
 }
 .voice-orb {
@@ -1944,17 +1900,6 @@ button.primary.large {
 .tool.icon-only {
   width: 30px;
   padding: 0;
-}
-.tool.mode {
-  border: 1px solid color-mix(in srgb, var(--fg) 12%, transparent);
-  height: 28px;
-  padding: 0 9px;
-  font-size: 12px;
-}
-.tool.mode .icon:last-child {
-  width: 12px;
-  height: 12px;
-  opacity: 0.6;
 }
 .tool.model {
   min-width: 0;
@@ -2804,15 +2749,8 @@ button svg {
   margin-inline: auto;
 }
 @container panel (max-width: 359px) {
-  .mode-permission {
-    display: none;
-  }
   /* The conversation's title needs the room more than the words "Sign in" do. */
   .account-chip.signed-out > span {
-    display: none;
-  }
-  /* Which model answers matters more than the mode's word: the mode keeps its icon, the model keeps a short name. */
-  .tool.mode > span {
     display: none;
   }
   .tool.model .model-name {
@@ -2840,8 +2778,7 @@ button svg {
     inset-inline: 4px;
   }
   .topbar-mark,
-  .plan-badge,
-  .tool.mode > span {
+  .plan-badge {
     display: none;
   }
   .attach-grid {
@@ -3269,15 +3206,6 @@ button svg {
 .activity-body .hunk-list {
   margin: 0 10px 8px;
 }
-/* In a narrow panel the model name gives way first; the mode button never spills out of its pill. */
-.tool.mode {
-  flex: none;
-}
-@container panel (max-width: 399px) {
-  .mode-permission {
-    display: none;
-  }
-}
 .rt-option-avatar:has(.brand-mark.color) {
   background: #fff;
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08);
@@ -3404,4 +3332,470 @@ button svg {
   color: var(--muted);
   font-size: 11px;
   font-weight: 400;
+}
+
+/* Go back to before a turn: an icon at the end of the Done card, and its confirmation inside the card. */
+.turn-end-rewind {
+  margin-inline-start: auto;
+  flex: none;
+  opacity: 0.7;
+}
+.turn-end-rewind:hover,
+.turn-end-rewind:focus-visible,
+.turn-end-rewind[aria-expanded="true"] {
+  opacity: 1;
+}
+.turn-end:not(.latest):not(:hover) .turn-end-rewind:not([aria-expanded="true"]) {
+  opacity: 0;
+}
+.turn-rewind {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--danger) 7%, transparent);
+  animation: turn-rewind-in 140ms ease-out;
+}
+@keyframes turn-rewind-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+}
+.turn-rewind-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.turn-rewind-title svg {
+  width: 13px;
+  height: 13px;
+  color: var(--danger);
+}
+.turn-rewind-list {
+  margin: 6px 0 0;
+  padding-inline-start: 18px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.turn-rewind-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 8px;
+}
+button.primary.danger-fill {
+  background: var(--danger);
+  color: #fff;
+}
+
+/* An answer's time details, under its actions. */
+.entry-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  width: fit-content;
+  margin: 2px 0 6px;
+  padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--fg) 10%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--fg) 3%, transparent);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.entry-info strong {
+  color: var(--fg);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.entry-info-ago::before {
+  content: "·";
+  margin-inline-end: 8px;
+}
+
+/* Dragging files over any part of the panel: one overlay says it will take them. */
+.panel-drop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: color-mix(in oklab, var(--ditfa-blue) 10%, color-mix(in srgb, var(--bg) 82%, transparent));
+  backdrop-filter: blur(2px);
+  pointer-events: none;
+}
+.panel-drop.on {
+  display: flex;
+  animation: panel-drop-in 120ms ease-out;
+}
+@keyframes panel-drop-in {
+  from {
+    opacity: 0;
+  }
+}
+.panel-drop-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  max-width: 340px;
+  padding: 26px 18px;
+  border: 2px dashed var(--ditfa-blue);
+  border-radius: 16px;
+  background: color-mix(in oklab, var(--ditfa-blue) 8%, var(--bg));
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.panel-drop-card strong {
+  color: var(--fg);
+  font-size: 14px;
+}
+.panel-drop-card small {
+  font-size: 11px;
+}
+.panel-drop-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: color-mix(in oklab, var(--ditfa-blue) 22%, transparent);
+  color: var(--ditfa-blue);
+  animation: panel-drop-bob 1.2s ease-in-out infinite;
+}
+.panel-drop-icon svg {
+  width: 22px;
+  height: 22px;
+}
+@keyframes panel-drop-bob {
+  50% {
+    transform: translateY(-3px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .panel-drop-icon,
+  .panel-drop.on,
+  .turn-rewind {
+    animation: none;
+  }
+}
+
+/* The sliders button marks what needs a look: a nearly full context (dot) or full access (red). */
+#attach {
+  position: relative;
+}
+#attach.danger {
+  color: var(--danger);
+}
+#attach.attention::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  inset-inline-end: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+.status-row {
+  gap: 10px;
+}
+.status-row > .icon:last-child {
+  width: 11px;
+  height: 11px;
+  opacity: 0.5;
+  transform: rotate(-90deg);
+}
+.status-value {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 12px;
+}
+.status-sep {
+  margin-inline: 4px;
+  opacity: 0.6;
+}
+.status-row.warn .status-value {
+  color: var(--warn);
+}
+.status-row.danger .status-value {
+  color: var(--danger);
+}
+.status-bar {
+  display: block !important;
+  height: 3px;
+  margin-top: 4px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--border) 70%, transparent);
+  overflow: hidden;
+}
+.status-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--ditfa-blue);
+}
+.status-bar > .mid {
+  background: color-mix(in oklab, var(--ditfa-blue) 50%, var(--warn));
+}
+.status-bar > .high {
+  background: var(--warn);
+}
+.context-head {
+  align-items: center;
+  gap: 8px;
+}
+.context-title {
+  flex: 1;
+}
+.context-close {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+.context-close:hover {
+  background: var(--hover);
+}
+.context-close .icon {
+  width: 12px;
+  height: 12px;
+}
+
+/* The advisor picker. */
+.advisor-head {
+  padding: 6px 8px 8px;
+}
+.advisor-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.advisor-head p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.advisor-list {
+  display: flex;
+  flex-direction: column;
+}
+.advisor-row.current,
+.advisor-list > .pop-row.current {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.advisor-same {
+  margin-inline-start: 4px;
+  opacity: 0.6;
+}
+.advisor-score {
+  flex: none;
+  width: 44px;
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--border) 70%, transparent);
+  overflow: hidden;
+}
+.advisor-score > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+/* The agent's questions: one card above the message box, a step per question. */
+.questions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.q-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 8px 24px -10px rgb(0 0 0 / 0.35);
+  animation: context-in 0.14s ease-out;
+}
+.q-card.answered {
+  opacity: 0.55;
+  pointer-events: none;
+}
+.q-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.q-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+}
+.q-title {
+  flex: 1;
+  font-weight: 600;
+}
+.q-step,
+.q-timer {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.q-tabs {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+}
+.q-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.q-tab.current {
+  border-color: var(--accent);
+  color: inherit;
+}
+.q-tab-mark {
+  display: inline-grid;
+  place-items: center;
+  min-width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--hover);
+  font-size: 10px;
+}
+.q-tab.done .q-tab-mark {
+  background: var(--accent);
+  color: #fff;
+}
+.q-question {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+.q-options {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.q-option,
+.q-other {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  text-align: start;
+  cursor: pointer;
+  transition: border-color 0.1s ease, background 0.1s ease;
+}
+.q-option:hover,
+.q-option:focus-visible {
+  background: var(--hover);
+  outline: none;
+}
+.q-option.selected,
+.q-other.filled {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.q-key {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+.q-option-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.q-option-label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12.5px;
+}
+.q-option-text small {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+.q-badge {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 600;
+}
+.q-radio {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid var(--border);
+  border-radius: 50%;
+}
+.q-option.selected .q-radio {
+  border: 4px solid var(--accent);
+}
+.q-other {
+  cursor: text;
+}
+.q-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
+}
+.q-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.q-actions .spacer {
+  flex: 1;
 }

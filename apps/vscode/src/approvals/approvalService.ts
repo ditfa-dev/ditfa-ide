@@ -1,7 +1,8 @@
 import * as vscode from "vscode";
 
-import type { RequestId, ServerRequest } from "@ditfa-ide/protocol";
+import type { RequestId, ServerRequest, ToolRequestUserInputQuestion } from "@ditfa-ide/protocol";
 import type {
+  AgentQuestion,
   ApprovalAnswer,
   ApprovalRequest,
   FileChangeSummary,
@@ -121,21 +122,23 @@ export class ApprovalService implements vscode.Disposable {
       }
 
       case "item/tool/requestUserInput": {
+        const params = request.params;
+        const autoMs = params.autoResolutionMs;
+        const id = this.nextId();
+        // A question the agent may go on without: unanswered at the deadline, it goes on with its own judgement.
+        const deadline = autoMs && autoMs > 0 ? setTimeout(() => this.resolve({ id, kind: "questions", answers: {} }), autoMs) : null;
+        const answer = await this.ask({
+          kind: "questions",
+          id,
+          questions: params.questions.map(toAgentQuestion),
+          autoResolveAt: autoMs && autoMs > 0 ? Date.now() + autoMs : null,
+        }).finally(() => {
+          if (deadline) clearTimeout(deadline);
+        });
         const answers: Record<string, { answers: string[] }> = {};
-        for (const question of request.params.questions) {
-          const answer = await this.ask({
-            kind: "userInput",
-            id: this.nextId(),
-            question: question.question || question.header,
-            options: (question.options ?? []).map((option) => ({
-              label: option.label,
-              value: option.label,
-            })),
-            allowFreeform: question.isOther || (question.options ?? []).length === 0,
-          });
-          answers[question.id] = {
-            answers: answer.kind === "userInput" && answer.value ? [answer.value] : [],
-          };
+        for (const question of params.questions) {
+          const given = answer.kind === "questions" ? (answer.answers[question.id] ?? []) : [];
+          answers[question.id] = { answers: given.map((text) => text.trim()).filter(Boolean) };
         }
         return { answers };
       }
@@ -250,6 +253,22 @@ export class ApprovalService implements vscode.Disposable {
   }
 }
 
+/** The engine's question, with "(Recommended)" taken off the label and kept as a flag. */
+export function toAgentQuestion(question: ToolRequestUserInputQuestion): AgentQuestion {
+  const marker = /\s*\((recommended)\)\s*$/i;
+  return {
+    id: question.id,
+    header: question.header.trim(),
+    question: question.question.trim() || question.header.trim(),
+    options: (question.options ?? []).map((option) => ({
+      label: option.label.replace(marker, "").trim() || option.label,
+      description: option.description.trim(),
+      recommended: marker.test(option.label),
+    })),
+    secret: question.isSecret,
+  };
+}
+
 function cancelAnswer(id: string, kind: ApprovalRequest["kind"]): ApprovalAnswer {
   switch (kind) {
     case "command":
@@ -258,8 +277,8 @@ function cancelAnswer(id: string, kind: ApprovalRequest["kind"]): ApprovalAnswer
       return { id, kind: "fileChange", decision: "cancel" };
     case "permissions":
       return { id, kind: "permissions", decision: "decline" };
-    case "userInput":
-      return { id, kind: "userInput", value: "" };
+    case "questions":
+      return { id, kind: "questions", answers: {} };
     case "elicitation":
       return { id, kind: "elicitation", decision: "decline" };
   }

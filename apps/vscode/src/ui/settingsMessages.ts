@@ -18,6 +18,7 @@ import {
   type SettingsSnapshot,
   type SettingsWebviewMessage,
 } from "@ditfa-ide/contract/settings";
+import { customProviderProblem } from "@ditfa-ide/contract/customProvider";
 
 /**
  * Everything the settings webview sends is checked here before the host acts
@@ -104,7 +105,7 @@ const leader: Check<string> = (value, snapshot) =>
 
 /** One check per editable key. The mapped type makes a new key a compile error until it is checked. */
 const CHECKS: { [K in SettingKey]: Check<SettingValue<K>> } = {
-  "agent.defaultMode": oneOf("chat", "plan", "agent"),
+  "agent.defaultMode": oneOf("auto", "chat", "plan", "agent"),
   "agent.permission": oneOf("ask", "auto", "full"),
   "agent.allowNetwork": flag,
   "agent.maxTokensPerTurn": whole("agent.maxTokensPerTurn"),
@@ -226,9 +227,41 @@ function parseAction(raw: unknown, snapshot: SettingsSnapshot | null): SettingsA
       // Never echo the key itself in the reason: refusals are logged.
       return isPlausibleKey(key) ? { type, providerId: provider.id, key } : "not a plausible API key";
     }
+    case "saveCustomProvider": {
+      if (!snapshot || !isRecord(raw.provider)) return "malformed custom provider";
+      const { name, baseUrl, wireApi, key, headers, models } = raw.provider;
+      if (
+        typeof name !== "string" ||
+        typeof baseUrl !== "string" ||
+        (wireApi !== "chat" && wireApi !== "responses") ||
+        typeof key !== "string" ||
+        typeof headers !== "string" ||
+        typeof models !== "string" ||
+        headers.length > 40_000 ||
+        models.length > 40_000
+      ) {
+        return "malformed custom provider";
+      }
+      const custom = snapshot.providers.filter((provider) => provider.kind === "custom");
+      const editing = raw.providerId === undefined ? undefined : custom.find((provider) => provider.id === raw.providerId);
+      if (raw.providerId !== undefined && !editing) return `unknown custom provider ${describe(raw.providerId)}`;
+      const input = { name, baseUrl, wireApi, key, headers, models } as const;
+      const problem = customProviderProblem(
+        input,
+        custom.filter((provider) => provider.id !== editing?.id).map((provider) => provider.name),
+        editing?.headerNames ?? [],
+      );
+      // The reason names a field, never the key or a header value: refusals are logged.
+      if (problem) return `custom provider refused (${problem.field})`;
+      return { type, provider: input, ...(editing ? { providerId: editing.id } : {}) };
+    }
+    case "removeCustomProvider": {
+      const provider = findProvider(snapshot, raw.providerId);
+      return provider?.kind === "custom" ? { type, providerId: provider.id } : `unknown custom provider ${describe(raw.providerId)}`;
+    }
     case "clearProviderKey": {
       const provider = findProvider(snapshot, raw.providerId);
-      if (provider?.kind !== "apiKey") {
+      if (provider?.kind !== "apiKey" && provider?.kind !== "custom") {
         return `unknown key provider ${describe(raw.providerId)}`;
       }
       return provider.hasKey ? { type, providerId: provider.id } : `no ${provider.id} key to remove`;

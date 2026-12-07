@@ -148,7 +148,35 @@ function applyAction(state: SettingsSnapshot, action: SettingsSourceAction, now:
     case "setProviderKey":
       return withProvider(state, action.providerId, SAVED_KEY);
     case "clearProviderKey":
-      return withProvider(state, action.providerId, { hasKey: false, keyHint: undefined, status: "noKey" });
+      return withProvider(state, action.providerId, {
+        hasKey: false,
+        keyHint: undefined,
+        status: state.providers.find((provider) => provider.id === action.providerId)?.kind === "custom" ? "ready" : "noKey",
+      });
+    case "saveCustomProvider": {
+      const { provider: input, providerId } = action;
+      const previous = state.providers.find((provider) => provider.id === providerId);
+      const id = providerId ?? `custom-${input.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "provider"}`;
+      const key = input.key.trim();
+      const saved: SettingsProvider = {
+        id,
+        name: input.name.trim(),
+        kind: "custom",
+        baseUrl: input.baseUrl.trim().replace(/\/+$/, ""),
+        hasKey: Boolean(key) || Boolean(previous?.hasKey),
+        ...(key ? { keyHint: `…${key.slice(-4)}` } : previous?.keyHint ? { keyHint: previous.keyHint } : {}),
+        status: "ready",
+        wireApi: input.wireApi,
+        headerNames: input.headers.split("\n").flatMap((line) => (line.includes(":") ? [line.slice(0, line.indexOf(":")).trim()] : [])),
+        modelIds: input.models.split(/[\n,]/).map((model) => model.trim()).filter(Boolean),
+      };
+      return {
+        ...state,
+        providers: previous ? state.providers.map((provider) => (provider.id === id ? saved : provider)) : [...state.providers, saved],
+      };
+    }
+    case "removeCustomProvider":
+      return { ...state, providers: state.providers.filter((provider) => provider.id !== action.providerId) };
     case "addMcpServer":
       return withServers(state, [
         ...state.mcp.servers.filter((server) => !(action.replace && server.name === action.name)),

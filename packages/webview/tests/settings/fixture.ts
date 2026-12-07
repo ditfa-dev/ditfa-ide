@@ -129,6 +129,7 @@ export function context(state: SettingsSnapshot = snapshot(), overrides: Partial
     skillName: "",
     confirmingRemoval: null,
     keyForm: null,
+    providerForm: null,
     pluginsTab: "connectors",
     now: NOW,
     ...overrides,

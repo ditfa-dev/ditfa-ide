@@ -28,6 +28,10 @@ export interface RenderContext {
   editing?: string | null;
   /** What a finished turn's card says about itself. */
   turnCard?: (entry: TurnStatsEntry) => TurnCardInfo;
+  /** The Done card asking whether to rewind its turn, if any. */
+  rewindAsk?: string | null;
+  /** Answers whose time details are open. */
+  infoOpen?: Set<string>;
   /** Read aloud: whether answers can be read (a voice is set up), and the one being read. */
   readAloud?: { available: boolean; entryId: string | null; status: "loading" | "playing" | null };
 }
@@ -114,7 +118,8 @@ export function renderEntry(entry: ChatEntry, ctx: RenderContext): string | null
             <button class="row-icon" type="button" data-copy-entry="${escapeHtml(entry.id)}" title="Copy" aria-label="Copy">${icons.copy}</button>
             ${readAloudButton(entry.id, ctx)}
             ${entry.turnId && !ctx.turnActive ? `<button class="row-icon" type="button" data-retry="${escapeHtml(entry.turnId)}" title="Ask again" aria-label="Ask again">${icons.retry}</button>` : ""}
-          </div>`
+            <button class="row-icon" type="button" data-info-entry="${escapeHtml(entry.id)}" title="Message details" aria-label="Message details" aria-expanded="${ctx.infoOpen?.has(entry.id) ? "true" : "false"}">${icons.info}</button>
+          </div>${ctx.infoOpen?.has(entry.id) ? entryInfo(entry.at) : ""}`
         : "";
       const plan = done && entry.mode === "plan" ? planActions(entry.id) : "";
       return `<div class="markdown" dir="auto">${rendered.html}</div>${plan}${actions}`;
@@ -490,6 +495,25 @@ export function renderActivityHead(key: string, summary: ActivitySummary, open: 
     </button>`;
 }
 
+/** When an answer came: its date and time, in the user's locale, and how long ago. */
+function entryInfo(at: number | undefined): string {
+  if (!at) return `<div class="entry-info">No time recorded for this message.</div>`;
+  const when = new Date(at);
+  const date = when.toLocaleDateString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" });
+  const time = when.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return `<div class="entry-info" role="note"><span>Answered</span><strong>${escapeHtml(date)}</strong><strong>${escapeHtml(time)}</strong><span class="entry-info-ago">${escapeHtml(ago(at))}</span></div>`;
+}
+
+function ago(at: number, now = Date.now()): string {
+  const minutes = Math.round((now - at) / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  const days = Math.round(hours / 24);
+  return `${days} day${days === 1 ? "" : "s"} ago`;
+}
+
 /** Where a turn ended: what it did, what it took, what is left, and the next step. */
 function renderTurnCard(entry: TurnStatsEntry, ctx: RenderContext): string {
   const info: TurnCardInfo = ctx.turnCard?.(entry) ?? {
@@ -524,9 +548,30 @@ function renderTurnCard(entry: TurnStatsEntry, ctx: RenderContext): string {
   if (info.files && entry.turnId && !ctx.turnActive && !info.latest) {
     actions.push(`<button type="button" class="ghost-button" data-review="${escapeHtml(entry.turnId)}">Review</button>`);
   }
+  const turn = entry.turnId ? escapeHtml(entry.turnId) : null;
+  const rewind =
+    turn && !ctx.turnActive
+      ? `<button type="button" class="row-icon turn-end-rewind" data-rewind-ask="${turn}" title="Go back to before this turn" aria-label="Go back to before this turn" aria-expanded="${ctx.rewindAsk === entry.turnId ? "true" : "false"}">${icons.undo}</button>`
+      : "";
+  const asking = turn && ctx.rewindAsk === entry.turnId && !ctx.turnActive;
+  const confirm = asking
+    ? `<div class="turn-rewind" role="alertdialog" aria-label="Go back to before this turn">
+        <div class="turn-rewind-title">${icons.undo}<span>Go back to before this turn?</span></div>
+        <ul class="turn-rewind-list">
+          <li>Files the agent changed in this turn${info.latest ? "" : " and every later one"} go back to how they were.</li>
+          <li>This message${info.latest ? "" : " and everything after it"} leaves the conversation; your message returns to the box so you can change it.</li>
+          <li>Side effects of commands, such as installed packages, stay. Files with unsaved edits are left alone.</li>
+        </ul>
+        <div class="turn-rewind-actions">
+          <button type="button" class="ghost-button" data-rewind-cancel>Cancel</button>
+          <button type="button" class="primary small danger-fill" data-rewind-confirm="${turn}">Go back</button>
+        </div>
+      </div>`
+    : "";
   return `<div class="turn-end ${token(status)}${info.latest ? " latest" : ""}">
-    <div class="turn-end-head"><span class="turn-end-icon">${icon}</span><span class="turn-end-title">${title}</span>${meta ? `<span class="turn-end-meta">${meta}</span>` : ""}</div>
+    <div class="turn-end-head"><span class="turn-end-icon">${icon}</span><span class="turn-end-title">${title}</span>${meta ? `<span class="turn-end-meta">${meta}</span>` : ""}${rewind}</div>
     ${lines.length || actions.length ? `<div class="turn-end-body">${lines.join("")}<span class="turn-end-actions">${actions.join("")}</span></div>` : ""}
+    ${confirm}
   </div>`;
 }
 
@@ -649,24 +694,9 @@ export function renderApproval(request: ApprovalRequest): string {
         </div>`,
       );
 
-    case "userInput":
-      return card(
-        "userInput",
-        `${head(escapeHtml(request.question), null)}
-        <div class="approval-actions">
-          ${request.options
-            .map((option) => `<button data-value="${escapeHtml(option.value)}" type="button">${escapeHtml(option.label)}</button>`)
-            .join("")}
-        </div>
-        ${
-          request.allowFreeform
-            ? `<div class="approval-freeform">
-                 <input type="text" class="approval-input" placeholder="Type an answer…" dir="auto" />
-                 <button class="primary" data-freeform="1" type="button">Reply</button>
-               </div>`
-            : ""
-        }`,
-      );
+    case "questions":
+      // Shown above the message box by QuestionCards, not in the transcript.
+      return "";
   }
 }
 
