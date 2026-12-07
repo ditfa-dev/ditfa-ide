@@ -1518,7 +1518,9 @@ function renderToolbar(): void {
   const permission = PERMISSIONS.find((item) => item.id === header.permission) ?? PERMISSIONS[1];
   const modeButton = document.getElementById("mode-button") as HTMLButtonElement;
   const agent = modeWrites(header.chatMode);
-  modeButton.innerHTML = `${mode?.icon ?? ""}<span>${mode?.label ?? ""}</span>${agent && permission ? `<span class="mode-permission">${escapeHtml(permission.label)}</span>` : ""}${icons.chevron}`;
+  // "Auto · Auto" says nothing twice: Auto mode shows its permission only when it is not the default.
+  const chip = agent && permission && !(header.chatMode === "auto" && permission.id === "auto");
+  modeButton.innerHTML = `${mode?.icon ?? ""}<span>${mode?.label ?? ""}</span>${chip ? `<span class="mode-permission">${escapeHtml(permission.label)}</span>` : ""}${icons.chevron}`;
   modeButton.title = agent && permission ? `${mode?.detail ?? ""} ${permission.detail}` : (mode?.detail ?? "");
   modeButton.classList.toggle("danger", agent && header.permission === "full");
 
