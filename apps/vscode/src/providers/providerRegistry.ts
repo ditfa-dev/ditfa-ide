@@ -186,6 +186,8 @@ export async function probeLocal(baseUrl: string): Promise<boolean> {
  */
 export class ProviderRegistry {
   private providerCache: ProviderInfo[] | undefined;
+  /** Providers added in Ditfa Code that a config file also defines (see `shadowedUserProvider`). */
+  private shadowed = new Set<string>();
   private modelCache = new Map<string, ModelChoice[]>();
 
   constructor(
@@ -206,6 +208,7 @@ export class ProviderRegistry {
     }
 
     const merged = new Map<string, ProviderInfo>();
+    const shadowed = new Set<string>();
     for (const provider of BUILT_IN_PROVIDERS) {
       merged.set(provider.id, provider);
     }
@@ -246,12 +249,24 @@ export class ProviderRegistry {
     for (const provider of this.userProviders()) {
       if (merged.has(provider.id)) {
         this.logger.warn(`config.toml also defines ${provider.id}; using the provider added in Ditfa Code`);
+        shadowed.add(provider.id);
       }
       merged.set(provider.id, provider);
     }
 
+    this.shadowed = shadowed;
     this.providerCache = [...merged.values()];
     return this.providerCache;
+  }
+
+  /**
+   * Whether a provider added in Ditfa Code is also defined by a config file. The engine merges the thread's
+   * settings into that entry field by field, so the file's `env_key` or headers would ride along with the user's
+   * provider and could send another stored key to its URL. Such a provider is not used until the entry is gone.
+   */
+  async shadowedUserProvider(id: string, cwd?: string): Promise<boolean> {
+    await this.listProviders(cwd);
+    return this.shadowed.has(id);
   }
 
   /** The provider `config.toml` selects, for when the extension has not picked one. */

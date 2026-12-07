@@ -502,6 +502,17 @@ export class DitfaController implements vscode.Disposable {
     await this.dispatch(text, labels, input, mode);
   }
 
+  /** A provider added here that a config file also defines could carry that file's key settings: stop first. */
+  private async refuseShadowedProvider(mode: ChatMode): Promise<void> {
+    const id = this.effectiveSettings(mode).provider;
+    if (!id || !this.customProviders.find(id) || !this.providers) return;
+    if (await this.providers.shadowedUserProvider(id, resolveWorkspaceRoot())) {
+      throw new Error(
+        `a Ditfa config file also defines the provider "${id}". Remove that [model_providers.${id}] entry, or add the provider again under another name.`,
+      );
+    }
+  }
+
   /** Starts a turn with input that is ready to go (or steers it into the running one). */
   private async dispatch(text: string, labels: string[], input: UserInput[], mode: ChatMode): Promise<void> {
     await this.applyStaleKeys();
@@ -510,6 +521,7 @@ export class DitfaController implements vscode.Disposable {
       return;
     }
     try {
+      await this.refuseShadowedProvider(mode);
       if (!session.threadId) {
         await session.start(this.effectiveSettings(mode), resolveWorkspaceRoot(), this.threadConfig());
         this.markToolsFresh(session.threadId);

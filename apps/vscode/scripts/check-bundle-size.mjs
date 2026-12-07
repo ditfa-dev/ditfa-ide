@@ -16,8 +16,8 @@ const BUDGETS = {
   // +7 KB in 1.1.0: plan-aware Ditfa models, account connectors, skill management and Ditfa Voice.
   // +3 KB in 1.2.0: dropped images, connector icons and the remembered model names.
   // +1.2 KB in 1.3.0 for connected apps, Auto mode and going back (already over before this change), +12 KB for custom
-  // providers (their store, per-thread engine config and the checks the panel shares).
-  "extension.js": 381_500,
+  // providers (their store, per-thread engine config, the checks the panel shares and the same-id config guard).
+  "extension.js": 382_000,
   // +10 KB JS and +6 KB CSS for the round table's team run card, start sheet and code review findings.
   // +45 KB in 1.0.0 in both panels for 37 makers' marks (brandData.ts), +15 KB for the folding
   // work rows, task list, turn card and cost estimate, +6 KB CSS for them.

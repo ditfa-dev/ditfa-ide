@@ -298,5 +298,16 @@ describe("listing providers", () => {
     const registry = new ProviderRegistry(client, logger, () => providers.providerInfos());
     const listed = (await registry.listProviders()).find((provider) => provider.id === "custom-team-gateway");
     expect(listed).toMatchObject({ name: "Team gateway", baseUrl: "https://gateway.example.com/v1", userAdded: true });
+    // The engine merges the thread's settings into that entry field by field (its env_key would ride along), so
+    // the provider is flagged and the controller refuses to send to it.
+    expect(await registry.shadowedUserProvider("custom-team-gateway")).toBe(true);
+  });
+
+  it("does not flag a provider no config file defines", async () => {
+    const client = { request: async () => ({ config: { model_providers: {} } }) } as unknown as AppServerClient;
+    const { store: providers } = store();
+    await providers.save(input({ key: "sk-test-12345678" }));
+    const registry = new ProviderRegistry(client, logger, () => providers.providerInfos());
+    expect(await registry.shadowedUserProvider("custom-team-gateway")).toBe(false);
   });
 });
